@@ -38,5 +38,40 @@
   ],
   "surrender": [
     "Good game."
+  ],
+  "fieldspell": [
+    "Welcome to {0}!"
+  ],
+  "equipspell": [
+    "Take {1}, {0}!"
+  ],
+  "spelltrap": [
+    "{0}!"
+  ],
+  "response": [
+    "Not so fast!  {0}!",
+    "Too slow!  {0}!"
+  ],
+  "countertrap": [
+    "Nice try!  It would have worked but for my {0}.",
+    "I'm one step ahead of you!  {1}!",
+    "I can see right through you, so I prepared my {0}!",
+    "Not if my {0} has anything to say about it!",
+    "As if!",
+    "You're too predictable!  I set my {0} up for just this outcome!",
+    "I knew you'd try something like this, so I prepared my {0} to stop you!",
+    "I thought you might try this!  Good thing I prepared my {0} just in case!"
+  ],
+  "monstereffect": [
+    "Show me your technique, {0}!",
+    "Use your power, {0}!",
+    "Show us your trick, {0}!",
+    "Demonstrate your ability, {0}!"
+  ],
+  "quickeffect": [
+    "Quickly, {0}, use your ability!",
+    "{0}, use your power before it's too late!",
+    "{0}, now's your chance to use your technique!",
+    "Now, {0}!"
   ]
 }

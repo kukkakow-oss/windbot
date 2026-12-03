@@ -41,6 +41,21 @@ namespace WindBot.Game.AI
         public string[] surrender { get; set; }
         [DataMember]
         public string[] custom { get; set; }
+        // Bot Theater: lines for the cards and effects a bot activates (see Dialogs.ActivationLines)
+        [DataMember]
+        public string[] fieldspell { get; set; }
+        [DataMember]
+        public string[] equipspell { get; set; }
+        [DataMember]
+        public string[] spelltrap { get; set; }
+        [DataMember]
+        public string[] response { get; set; }
+        [DataMember]
+        public string[] countertrap { get; set; }
+        [DataMember]
+        public string[] monstereffect { get; set; }
+        [DataMember]
+        public string[] quickeffect { get; set; }
     }
     public class Dialogs
     {
@@ -61,6 +76,13 @@ namespace WindBot.Game.AI
         private string[] _chaining;
         private string[] _surrender;
         private string[] _custom;
+        private string[] _fieldspell;
+        private string[] _equipspell;
+        private string[] _spelltrap;
+        private string[] _response;
+        private string[] _countertrap;
+        private string[] _monstereffect;
+        private string[] _quickeffect;
 
         // Bot Theater: what goes in the attack lines. {0} is the attacking monster, {1} the monster
         // attacked (for a direct attack, the player attacked) and {2} the player attacked or the
@@ -148,6 +170,10 @@ namespace WindBot.Game.AI
                 return;
             // "on their {1}" with {1} = "their face-down monster": say "their" once
             message = DoubledWord.Replace(message, "$1");
+            // a name that ends in "!" or "?" followed by the line's "!": just the name's
+            foreach (string arg in args)
+                if (!string.IsNullOrEmpty(arg) && (arg.EndsWith("!") || arg.EndsWith("?")))
+                    message = message.Replace(arg + "!", arg);
             message = char.ToUpper(message[0]) + message.Substring(1);
             _game.Chat(skippable ? SkippableMark + message : message);
         }
@@ -216,6 +242,149 @@ namespace WindBot.Game.AI
             const string fourPlayerFile = "4ffa";
             if (File.Exists(Path.Combine("Dialogs", fourPlayerFile + ".json")))
                 Load(fourPlayerFile);
+            LoadNameRules();
+        }
+
+        // ---- Bot Theater: lines for the cards and effects we activate ----
+        // Each list can be replaced by a list of the same name in Dialogs/4ffa.json (an empty list
+        // turns those lines off); these are used when the file has none. All may be skipped (see
+        // FourPlayer). The card names said in them follow Dialogs/exceptions.txt (NameRule).
+        // fieldspell: a Field Spell is activated. {0}: "the" and its name in lower case, or for a
+        //   name in exceptions.txt, its name as written on the card.
+        private static readonly string[] DefaultFieldSpell = { "Welcome to {0}!" };
+        // equipspell: an Equip Spell is activated from the hand. {0}: the monster it targets;
+        //   {1}: "the" and its name in lower case, or for a name in exceptions.txt, its name in
+        //   sentence case (only the first letter a capital).
+        private static readonly string[] DefaultEquipSpell = { "Take {1}, {0}!" };
+        // spelltrap: a Normal or Continuous Spell from the hand, or a Quick-Play Spell or a Normal
+        //   or Continuous Trap that isn't answering an opponent. {0}: its name in sentence case.
+        private static readonly string[] DefaultSpellTrap = { "{0}!" };
+        // response: a Quick-Play Spell or a Normal or Continuous Trap answering an opponent's
+        //   activation, summon or attack. {0}: its name in sentence case.
+        private static readonly string[] DefaultResponse = { "Not so fast!  {0}!", "Too slow!  {0}!" };
+        // countertrap: a Counter Trap. {0}: its name in lower case; {1}: in sentence case.
+        private static readonly string[] DefaultCounterTrap =
+        {
+            "Nice try!  It would have worked but for my {0}.",
+            "I'm one step ahead of you!  {1}!",
+            "I can see right through you, so I prepared my {0}!",
+            "Not if my {0} has anything to say about it!",
+            "As if!",
+            "You're too predictable!  I set my {0} up for just this outcome!",
+            "I knew you'd try something like this, so I prepared my {0} to stop you!",
+            "I thought you might try this!  Good thing I prepared my {0} just in case!",
+        };
+        // monstereffect: a monster's effect that isn't a Quick Effect. {0}: the monster.
+        private static readonly string[] DefaultMonsterEffect =
+        {
+            "Show me your technique, {0}!",
+            "Use your power, {0}!",
+            "Show us your trick, {0}!",
+            "Demonstrate your ability, {0}!",
+        };
+        // quickeffect: a monster's Quick Effect. {0}: the monster.
+        private static readonly string[] DefaultQuickEffect =
+        {
+            "Quickly, {0}, use your ability!",
+            "{0}, use your power before it's too late!",
+            "{0}, now's your chance to use your technique!",
+            "Now, {0}!",
+        };
+        // A card on the "*" list in exceptions.txt: only its name.
+        private static readonly string[] NameOnly = { "{0}!" };
+
+        // Dialogs/exceptions.txt: one card name a line. A name on its own: a Field Spell's name is
+        // said as written on the card, an Equip Spell's in sentence case, and neither gets "the".
+        // "*" before the name: the line is only the name in sentence case and "!". "/" before the
+        // name, then a line in quotes: an Equip Spell says that line ({0}: the monster it targets).
+        private class NameRule
+        {
+            public char Mark;       // ' ', '*' or '/'
+            public string Line;     // for '/'
+        }
+        private readonly Dictionary<string, NameRule> _nameRules = new Dictionary<string, NameRule>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Regex QuotedLine = new Regex("^(.+?)\\s+[\"\u201C](.*)[\"\u201D]$");
+
+        private void LoadNameRules()
+        {
+            _nameRules.Clear();
+            string path = Path.Combine("Dialogs", "exceptions.txt");
+            if (!File.Exists(path))
+                return;
+            foreach (string raw in File.ReadAllLines(path))
+            {
+                string line = raw.Trim();
+                if (line.Length == 0)
+                    continue;
+                NameRule rule = new NameRule { Mark = ' ' };
+                if (line[0] == '*' || line[0] == '/')
+                {
+                    rule.Mark = line[0];
+                    line = line.Substring(1).Trim();
+                }
+                if (rule.Mark == '/')
+                {
+                    Match match = QuotedLine.Match(line);
+                    if (!match.Success)
+                        continue;
+                    line = match.Groups[1].Value.Trim();
+                    rule.Line = match.Groups[2].Value;
+                }
+                if (line.Length > 0)
+                    _nameRules[line] = rule;
+            }
+        }
+
+        private NameRule RuleFor(string name)
+        {
+            NameRule rule;
+            return _nameRules.TryGetValue(name.Trim(), out rule) ? rule : null;
+        }
+
+        // The name with only its first letter a capital.
+        private static string SentenceCase(string name)
+        {
+            string lower = name.ToLowerInvariant();
+            for (int i = 0; i < lower.Length; ++i)
+                if (char.IsLetter(lower[i]))
+                    return lower.Substring(0, i) + char.ToUpperInvariant(lower[i]) + lower.Substring(i + 1);
+            return lower;
+        }
+
+        public void SendFieldSpellLine(string name)
+        {
+            NameRule rule = RuleFor(name);
+            if (rule != null && rule.Mark == '*')
+                SendFourPlayerLine(NameOnly, true, SentenceCase(name));
+            else
+                SendFourPlayerLine(_fieldspell ?? DefaultFieldSpell, true, rule != null ? name : "the " + name.ToLowerInvariant());
+        }
+
+        public void SendEquipSpellLine(string name, string target)
+        {
+            NameRule rule = RuleFor(name);
+            if (rule != null && rule.Mark == '*')
+                SendFourPlayerLine(NameOnly, true, SentenceCase(name));
+            else if (rule != null && rule.Mark == '/')
+                SendFourPlayerLine(new[] { rule.Line }, true, target);
+            else
+                SendFourPlayerLine(_equipspell ?? DefaultEquipSpell, true, target, rule != null ? SentenceCase(name) : "the " + name.ToLowerInvariant());
+        }
+
+        // response: it answers an opponent's activation, summon or attack
+        public void SendSpellTrapLine(string name, bool response)
+        {
+            SendFourPlayerLine(response ? _response ?? DefaultResponse : _spelltrap ?? DefaultSpellTrap, true, SentenceCase(name));
+        }
+
+        public void SendCounterTrapLine(string name)
+        {
+            SendFourPlayerLine(_countertrap ?? DefaultCounterTrap, true, name.ToLowerInvariant(), SentenceCase(name));
+        }
+
+        public void SendMonsterEffectLine(string monster, bool quickEffect)
+        {
+            SendFourPlayerLine(quickEffect ? _quickeffect ?? DefaultQuickEffect : _monstereffect ?? DefaultMonsterEffect, true, monster);
         }
 
         private void Load(string dialogfilename)
@@ -239,6 +408,13 @@ namespace WindBot.Game.AI
                 _chaining = data.chaining;
                 _surrender = data.surrender;
                 _custom = data.custom;
+                _fieldspell = data.fieldspell;
+                _equipspell = data.equipspell;
+                _spelltrap = data.spelltrap;
+                _response = data.response;
+                _countertrap = data.countertrap;
+                _monstereffect = data.monstereffect;
+                _quickeffect = data.quickeffect;
             }
         }
 

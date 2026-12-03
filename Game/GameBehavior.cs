@@ -251,6 +251,7 @@ namespace WindBot.Game
             _messages.Add(GameMessage.ChainDisabled, OnChainDisabled);
             _messages.Add(GameMessage.ChainSolved, OnChainSolved);
             _messages.Add(GameMessage.ChainEnd, OnChainEnd);
+            _messages.Add(GameMessage.Chained, OnChained);
             _messages.Add(GameMessage.SortCard, OnCardSorting);
             _messages.Add(GameMessage.SortChain, OnChainSorting);
             _messages.Add(GameMessage.UpdateCard, OnUpdateCard);
@@ -530,6 +531,10 @@ namespace WindBot.Game
                 if (_duel.SolvingChainIndex == 0 && _duel.CurrentChainInfo.Count > 0)
                     _duel.CurrentChainInfo[_duel.CurrentChainInfo.Count - 1].Announces.Add(data);
                 _ai.OnReceivingAnnouce(player, data);
+            }
+            if (type == 20) // Bot Theater: HINT_BOT_CHAIN, what kind of activation our next chain link is
+            {
+                _ownChainKind = data;
             }
             if (type == 11) // HINT_ZONE
             {
@@ -1727,6 +1732,13 @@ namespace WindBot.Game
             if (_debug)
                 if (card != null) Logger.WriteLine("(" + cc.ToString() + " 's " + (card.Name ?? "UnKnowCard") + " activate effect from " + (CardLocation)pcl + ")");
             _duel.LastChainLocation = (CardLocation)pcl;
+            if (_ownChainKind >= 0)
+            {
+                // Bot Theater: our activation's line
+                _ai.OnOwnActivation(card, _ownChainKind, (CardLocation)pcl, _chainAnswersOpponent);
+                _ownChainKind = -1;
+                _chainAnswersOpponent = false;
+            }
             _ai.OnChaining(card, cc);
             //_duel.ChainTargets.Clear();
             _duel.ChainTargetOnly.Clear();
@@ -1735,6 +1747,30 @@ namespace WindBot.Game
             _duel.CurrentChainInfo.Add(new ChainInfo(card, cc, desc));
             _duel.LastChainPlayer = cc;
 
+        }
+
+        private void OnChained(BinaryReader packet)
+        {
+            _ai.OnActivationMade();
+        }
+
+        // Bot Theater: what kind of activation our next chain link is (the game's HINT_BOT_CHAIN,
+        // just before it; -1 none), and whether it answers an opponent (AnswersOpponent).
+        private int _ownChainKind = -1;
+        private bool _chainAnswersOpponent;
+
+        // Bot Theater: whether a chain link we add now answers an opponent: the link before it is
+        // theirs, or with no chain the moment is just after their summon or their attack
+        // (othersTiming: the game's timing hint for the other players).
+        private bool AnswersOpponent(int othersTiming)
+        {
+            if (_duel.CurrentChain.Count > 0)
+                return _duel.LastChainPlayer == 1;
+            const int summonTimings = 0x40 | 0x80 | 0x100;     // TIMING_SUMMON, TIMING_SPSUMMON, TIMING_FLIPSUMMON
+            const int attackTiming = 0x1000;                    // TIMING_ATTACK
+            if (_duel.LastSummonPlayer == 1 && (othersTiming & summonTimings) != 0)
+                return true;
+            return _duel.Player == 1 && (othersTiming & attackTiming) != 0;
         }
 
         private void OnChainSolving(BinaryReader packet)
@@ -1909,6 +1945,8 @@ namespace WindBot.Game
                 if (currentChainInfo != null && !currentChainInfo.Targets.Contains(card))
                     currentChainInfo.Targets.Add(card);
             }
+            if (_duel.SolvingChainIndex == 0)
+                _ai.OnActivationTargets(_duel.LastChainTargets);
         }
 
         private void OnSelectBattleCmd(BinaryReader packet)
@@ -1967,6 +2005,7 @@ namespace WindBot.Game
             battle.CanEndPhase = packet.ReadByte() != 0;
 
             BattlePhaseAction battleAction = _ai.OnSelectBattleCmd(battle);
+            _chainAnswersOpponent = false;
             if (battleAction.Action == BattlePhaseAction.BattleAction.ToEndPhase)
                 SayEndTurnLine();
             if (battleAction.Action == BattlePhaseAction.BattleAction.Activate)
@@ -2222,13 +2261,17 @@ namespace WindBot.Game
             {
                 PauseBeforeAction();
                 _lastActivatedCard = cards[0];
+                _chainAnswersOpponent = AnswersOpponent(hint2);
                 Connection.Send(CtosMessage.Response, 0);
                 return;
             }
 
             int chainResult = _ai.OnSelectChain(cards, descs, forces, hint1 | hint2);
             if (chainResult >= 0 && chainResult < cards.Count)
+            {
                 _lastActivatedCard = cards[chainResult];
+                _chainAnswersOpponent = AnswersOpponent(hint2);
+            }
             if (chainResult != -1)
                 PauseBeforeAction(); // pause only when actually activating something
             Connection.Send(CtosMessage.Response, chainResult);
@@ -2364,6 +2407,7 @@ namespace WindBot.Game
             packet.ReadByte(); // CanShuffle
 
             MainPhaseAction mainAction = _ai.OnSelectIdleCmd(main);
+            _chainAnswersOpponent = false;
             if (mainAction.Action == MainPhaseAction.MainAction.ToEndPhase)
                 SayEndTurnLine();
             if (mainAction.Action == MainPhaseAction.MainAction.Activate)

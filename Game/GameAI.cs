@@ -329,6 +329,77 @@ namespace WindBot.Game
         // Bot Theater: the monster whose attack line we said when we chose the attack.
         private string _attackLineName;
 
+        // Bot Theater: the Equip Spell we've just activated from the hand, waiting to learn the
+        // monster it targets for its line.
+        private string _equipLineName;
+
+        /// <summary>
+        /// Bot Theater: we've activated a card or effect; its line (Dialogs). kind: what the game
+        /// says it is (HINT_BOT_CHAIN: 1 a card's activation, 2 from the hand, 4 a Quick Effect);
+        /// location: where the card is; answersOpponent: it's in response to an opponent's
+        /// activation, summon or attack.
+        /// </summary>
+        public void OnOwnActivation(ClientCard card, int kind, CardLocation location, bool answersOpponent)
+        {
+            _equipLineName = null;
+            if (card == null || card.Data == null || string.IsNullOrEmpty(card.Name))
+                return;
+            bool activation = (kind & 0x1) != 0;
+            bool fromHand = (kind & 0x2) != 0;
+            bool quick = (kind & 0x4) != 0;
+            if (IsType(card, CardType.Monster))
+            {
+                // a monster's effect (not a Pendulum Scale's activation or a Pendulum effect, nor
+                // a monster that's become a Spell)
+                if (!activation && location != CardLocation.SpellZone)
+                    _dialogs.SendMonsterEffectLine(card.Name, quick);
+                return;
+            }
+            if (!activation)
+                return;     // an effect of a Spell or Trap already face-up
+            if (IsType(card, CardType.Field))
+                _dialogs.SendFieldSpellLine(card.Name);
+            else if (IsType(card, CardType.Equip))
+            {
+                if (fromHand)
+                    _equipLineName = card.Name;
+            }
+            else if (IsType(card, CardType.Counter))
+                _dialogs.SendCounterTrapLine(card.Name);
+            else if (IsType(card, CardType.QuickPlay) || IsType(card, CardType.Trap))
+                _dialogs.SendSpellTrapLine(card.Name, answersOpponent);
+            else if (fromHand && !IsType(card, CardType.Ritual))
+                _dialogs.SendSpellTrapLine(card.Name, false);   // a Normal or Continuous Spell
+        }
+
+        // The card's type as printed (a Pendulum monster in a Pendulum Zone is still a monster).
+        private static bool IsType(ClientCard card, CardType type)
+        {
+            return (card.Data.Type & (int)type) != 0;
+        }
+
+        /// <summary>
+        /// Bot Theater: the targets of the activation we've just made (an Equip Spell's line names
+        /// the monster it targets).
+        /// </summary>
+        public void OnActivationTargets(IList<ClientCard> targets)
+        {
+            if (_equipLineName == null)
+                return;
+            ClientCard target = targets.FirstOrDefault(card => card != null && !string.IsNullOrEmpty(card.Name));
+            if (target != null)
+                _dialogs.SendEquipSpellLine(_equipLineName, target.Name);
+            _equipLineName = null;
+        }
+
+        /// <summary>
+        /// Bot Theater: the activation is made (its costs paid and targets chosen).
+        /// </summary>
+        public void OnActivationMade()
+        {
+            _equipLineName = null;
+        }
+
         /// <summary>Four players: we've been knocked out (byPlayer: by whom).</summary>
         public void SayKnockedOut(string attacker, string self, string byPlayer)
         {
