@@ -822,13 +822,13 @@ namespace WindBot.Game
             else if (!_isFour && result != 2 && TagEndSpeaker())
             {
                 // One-on-one and tag duels: the winners say a victory line naming the opponent
-                // playing now, the losers the knocked-out line ({0} what attacked them directly, if
-                // that was the finishing blow; {1} themselves; {2} the opponent). In a tag duel only
-                // one player a team speaks (TagEndSpeaker).
+                // (in a tag duel the one across from them), the losers the knocked-out line ({0}
+                // what attacked them directly, if that was the finishing blow; {1} themselves; {2}
+                // the opponent). In a tag duel only one player a team speaks (TagEndSpeaker).
                 if (result == 0)
-                    _ai.SayVictory(VictoryMonsterName(), _chatOpponent);
+                    _ai.SayVictory(VictoryMonsterName(), LineOpponent());
                 else
-                    _ai.SayKnockedOut(_lastDirectAttackerOnBot, OwnChatName(), _chatOpponent);
+                    _ai.SayKnockedOut(_lastDirectAttackerOnBot, OwnChatName(), LineOpponent());
             }
             string textResult = (result == 2 ? "Draw" : result == 0 ? "Win" : "Lose");
             Logger.DebugWriteLine("Duel finished against " + otherName + ", result: " + textResult);
@@ -1020,7 +1020,25 @@ namespace WindBot.Game
             }
             _chatOpponent = opponent;
             _chatOwn = own;
-            _ai.SetChatNames(opponent, own);
+            _ai.SetChatNames(LineOpponent(), own);
+        }
+
+        // Tag duels: the opponent directly across from us, in the other team's other lobby slot (a
+        // team's first player has the left half of the field from its own side, so the first
+        // players face the other team's second; on the screen the two are the portraits on the
+        // same side).
+        private string AcrossName()
+        {
+            if (_room.Position < 0 || _room.Position > 3)
+                return _chatOpponent;
+            return _room.Names[(_room.Position < 2 ? 2 : 0) + 1 - _room.Position % 2];
+        }
+
+        // The opponent our lines name: in tag duels the one across from us (as in five-a-side,
+        // where we face the opponent across our column), else the opponent playing now.
+        private string LineOpponent()
+        {
+            return _isTag ? AcrossName() : _chatOpponent;
         }
 
         // Two-player modes (one-on-one, tag, five-a-side): the opponent playing now, and the player
@@ -1043,7 +1061,7 @@ namespace WindBot.Game
 
         // Two-player modes: the opponent whose monster this is: in five-a-side the owner of its
         // column, in a split-zone tag duel the owner of its half (the middle column is the playing
-        // member's), else the opponent playing now.
+        // member's), else the opponent across from us in a tag duel or the opponent playing now.
         private string EnemyOwnerName(ClientCard card)
         {
             if (card != null && card.Controller == 1 && (card.Location == CardLocation.MonsterZone || card.Location == CardLocation.SpellZone))
@@ -1061,19 +1079,21 @@ namespace WindBot.Game
                         return _room.Names[enemyFirst];
                     if (right)
                         return _room.Names[enemyFirst + 1];
+                    return _chatOpponent;   // the middle column: the playing member's
                 }
             }
-            return _chatOpponent;
+            return LineOpponent();
         }
 
         // Two-player modes: the opponent a direct attack is aimed at: in five-a-side the owner of
         // the column straight across (member m of ours faces their member 4 - m's column, which is
-        // their member with our column's number), else the opponent playing now.
+        // their member with our column's number), in a tag duel the opponent across from us, else
+        // the opponent playing now.
         private string DirectTargetName()
         {
             if (_isFive && _ai.OwnColumn >= 0)
                 return FiveName(1, _ai.OwnColumn) ?? _chatOpponent;
-            return _chatOpponent;
+            return LineOpponent();
         }
 
         // Four players: we've decided on an attack, and the engine hasn't heard yet. The first
