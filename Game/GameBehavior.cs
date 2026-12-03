@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -45,13 +45,15 @@ namespace WindBot.Game
         // start of each of theirs). Found at our team's first Draw Phase: who plays a team's first
         // turn depends on the order of play (the second team hands over before its first turn
         // unless turns go clockwise).
-        // Bot Theater, tag duels: who says the "endturn" and "newturn" lines (see TagTurnLines).
+        // Bot Theater: the "newturn" and "endturn" lines (see TurnLines).
         private bool _tagFirstMember;
         private bool _tagTeamStarted;
         private int _tagOrder;              // 0 not known yet, 1 clockwise (each team plays twice in a row), 2 the usual
         private bool _tagSwappedThisTurn;
-        private bool _tagPhaseSeenThisTurn;
-        private bool _tagEndLineSaid;       // this turn's "endturn" line is said
+        private bool _turnPhaseSeen;        // this turn's first phase has come
+        private bool _endLineSaid;          // this turn's "endturn" line is said
+        private string _turnPlayerName;     // who's playing this turn
+        private string _previousTurnPlayerName;
         private bool _botDeckNeedsInitialHandSync;
         private bool _chatPlayerOrderSwapped;
         private int _select_hint;
@@ -314,8 +316,7 @@ namespace WindBot.Game
             foreach (NamedCard card in Deck.SideCards)
                 deck.Write(card.Id);
             Connection.Send(deck);
-            // Bot Theater: every mode uses the free-for-all line rules (and Dialogs/4ffa.json): one
-            // summon line and one attack line a turn, and one line each at the end of the duel.
+            // Bot Theater: every mode uses the free-for-all line rules (and Dialogs/4ffa.json; see Dialogs).
             _ai.SetFourPlayerChat(true);
             _ai.OnJoinGame();
         }
@@ -600,8 +601,10 @@ namespace WindBot.Game
             _tagTeamStarted = false;
             _tagOrder = 0;
             _tagSwappedThisTurn = false;
-            _tagPhaseSeenThisTurn = false;
-            _tagEndLineSaid = false;
+            _turnPhaseSeen = false;
+            _endLineSaid = false;
+            _turnPlayerName = null;
+            _previousTurnPlayerName = null;
             // Bot Theater: {3} in a line is our tag partner
             _ai.SetPartnerName(_isTag && _room.Position >= 0 && _room.Position < 4 ? _room.Names[_room.Position ^ 1] : null);
             // The opponent team starts the same way: its lower slot if it goes first, its upper one if not.
@@ -998,7 +1001,8 @@ namespace WindBot.Game
             if (_isFive)
             {
                 _chatOpponent = FiveName(1, _fiveActive[1]);
-                _ai.SetChatNames(_chatOpponent, FiveName(0, _fiveActive[0]));
+                _chatOwn = FiveName(0, _fiveActive[0]);
+                _ai.SetChatNames(_chatOpponent, _chatOwn);
                 return;
             }
             if (_room.Position < 0 || _room.Position > 3)
@@ -1015,11 +1019,14 @@ namespace WindBot.Game
                 own = _room.Names[_room.Position];
             }
             _chatOpponent = opponent;
+            _chatOwn = own;
             _ai.SetChatNames(opponent, own);
         }
 
-        // Two-player modes (one-on-one, tag, five-a-side): the opponent playing now, for the lines.
+        // Two-player modes (one-on-one, tag, five-a-side): the opponent playing now, and the player
+        // playing now on our side, for the lines.
         private string _chatOpponent;
+        private string _chatOwn;
 
         // Five-a-side: the column (0-4, from its side's own left) of a Monster Zone (the Extra Monster
         // Zones are in columns 1 and 3).
@@ -1083,20 +1090,20 @@ namespace WindBot.Game
             {
                 // two-player modes: the same lines, naming the opponent attacked
                 if (defender != null)
-                    _ai.OnFourPlayerAttack(attacker.Name, defender.Name, EnemyOwnerName(defender), false);
+                    _ai.SayChosenAttack(attacker.Name, defender.Name, EnemyOwnerName(defender), false);
                 else
-                    _ai.OnFourPlayerAttack(attacker.Name, null, DirectTargetName(), true);
+                    _ai.SayChosenAttack(attacker.Name, null, DirectTargetName(), true);
                 return;
             }
             if (defender != null)
             {
                 _plannedDirectSide = -1;
-                _ai.OnFourPlayerAttack(attacker.Name, defender.Name, SideName(SideOfMonster(defender)), false);
+                _ai.SayChosenAttack(attacker.Name, defender.Name, SideName(SideOfMonster(defender)), false);
             }
             else
             {
                 _plannedDirectSide = PlanDirectTarget();
-                _ai.OnFourPlayerAttack(attacker.Name, null, SideName(_plannedDirectSide), true);
+                _ai.SayChosenAttack(attacker.Name, null, SideName(_plannedDirectSide), true);
             }
         }
 
@@ -1228,8 +1235,9 @@ namespace WindBot.Game
         {
             _duel.Turn++;
             _tagSwappedThisTurn = false;
-            _tagPhaseSeenThisTurn = false;
-            _tagEndLineSaid = false;
+            _turnPhaseSeen = false;
+            _endLineSaid = false;
+            _previousTurnPlayerName = _turnPlayerName;
             int turnPlayer = packet.ReadByte();
             _duel.Player = GetLocalPlayer(turnPlayer);
             if (_duel.IsFourPlayer)
@@ -1246,8 +1254,7 @@ namespace WindBot.Game
         private void OnNewPhase(BinaryReader packet)
         {
             _duel.Phase = (DuelPhase)packet.ReadInt16();
-            if (_isTag)
-                TagTurnLines();
+            TurnLines();
             if (_debug && _duel.Phase == DuelPhase.Standby)
             {
                 Logger.WriteLine("*********Bot Hand*********");
@@ -1284,48 +1291,118 @@ namespace WindBot.Game
             _ai.OnNewPhase();
         }
 
-        // Bot Theater, tag duels: when a team's first player ends their turn they say an "endturn"
-        // line, and when its second player starts theirs they say a "newturn" line. In the
-        // clockwise order each team plays twice in a row after the first turn (an even-numbered
-        // turn, then the odd one after it), so the player of the even turn hands over to their
-        // partner; the duel's first turn is played alone and gets neither line. In the usual
-        // order the teams take turns, and the player who played the team's first turn is its
-        // first player. The game doesn't tell the bots which order it is, but it shows at turn 2:
-        // in the clockwise order that turn's team doesn't swap players at its start.
-        // The "endturn" line is said when we choose to go to the End Phase (SayTagEndTurnLine), so
-        // it reaches the game before the End Phase does: the game goes straight on into the next
-        // turn without waiting for anyone, and a line said once the End Phase had come would only
-        // be shown after the hands had switched. If the turn gets to its End Phase some other way,
+        // Bot Theater: the turn lines. The player whose turn it is says a "newturn" line as it starts
+        // ({3}: who played the turn before; none on the duel's first turn) and an "endturn" line
+        // as it ends ({3}: who plays next).
+        // Tag duels are different: when a team's first player ends their turn they say an
+        // "endturn" line, and when its second player starts theirs they say a "newturn" line. In
+        // the clockwise order each team plays twice in a row after the first turn (an
+        // even-numbered turn, then the odd one after it), so the player of the even turn hands
+        // over to their partner; the duel's first turn is played alone and gets neither line. In
+        // the usual order the teams take turns, and the player who played the team's first turn
+        // is its first player. The game doesn't tell the bots which order it is, but it shows at
+        // turn 2: in the clockwise order that turn's team doesn't swap players at its start.
+        // The "endturn" line is said when we choose to go to the End Phase (SayEndTurnLine), so it
+        // reaches the game before the End Phase does: the game goes straight on into the next turn
+        // without waiting for anyone, and a line said once the End Phase had come would only be
+        // shown after the hands had switched. If the turn gets to its End Phase some other way,
         // the line is said then.
-        private void TagTurnLines()
+        private void TurnLines()
         {
-            bool firstPhase = !_tagPhaseSeenThisTurn;
-            _tagPhaseSeenThisTurn = true;
-            if (firstPhase && _duel.Turn == 2 && _tagOrder == 0)
-                _tagOrder = _tagSwappedThisTurn ? 2 : 1;
-            if (firstPhase && _duel.Player == 0 && !_tagTeamStarted)
+            bool firstPhase = !_turnPhaseSeen;
+            _turnPhaseSeen = true;
+            if (firstPhase)
+                _turnPlayerName = TurnPlayerName();
+            if (_isTag)
             {
-                _tagTeamStarted = true;
-                _tagFirstMember = _botDeckActive;
+                if (firstPhase && _duel.Turn == 2 && _tagOrder == 0)
+                    _tagOrder = _tagSwappedThisTurn ? 2 : 1;
+                if (firstPhase && _duel.Player == 0 && !_tagTeamStarted)
+                {
+                    _tagTeamStarted = true;
+                    _tagFirstMember = _botDeckActive;
+                }
             }
-            if (_duel.Player != 0 || !_botDeckActive)
+            if (!OurTurn())
                 return;
             if (_duel.Phase == DuelPhase.End)
-                SayTagEndTurnLine();
-            else if (firstPhase && (_tagOrder == 1 ? _duel.Turn % 2 == 1 && _duel.Turn > 1 : _tagOrder == 2 && !_tagFirstMember))
-                _ai.SayTagTurnLine(true);
+                SayEndTurnLine();
+            else if (firstPhase && NewTurnLineDue())
+                _ai.SayTurnLine(true, _previousTurnPlayerName);
         }
 
-        // Our "endturn" line, if we're the player who says it this turn and haven't yet.
-        private void SayTagEndTurnLine()
+        // Whether it's our own turn (in tag duels and five-a-side, our team's and we're playing it).
+        private bool OurTurn()
         {
-            if (!_isTag || _tagEndLineSaid || _duel.Player != 0 || !_botDeckActive)
+            if (_duel.IsFourPlayer)
+                return _turnSide == 0;
+            return _duel.Player == 0 && _botDeckActive;
+        }
+
+        private bool NewTurnLineDue()
+        {
+            if (_isTag)
+                return _tagOrder == 1 ? _duel.Turn % 2 == 1 && _duel.Turn > 1 : _tagOrder == 2 && !_tagFirstMember;
+            return _duel.Turn > 1;
+        }
+
+        private bool EndTurnLineDue()
+        {
+            if (_isTag)
+                return _tagOrder == 1 ? _duel.Turn % 2 == 0 : _tagOrder == 2 && _tagFirstMember;
+            return true;
+        }
+
+        // Our "endturn" line, if we say one this turn and haven't yet.
+        private void SayEndTurnLine()
+        {
+            if (_endLineSaid || !OurTurn() || !EndTurnLineDue())
                 return;
-            if (_tagOrder == 1 ? _duel.Turn % 2 == 0 : _tagOrder == 2 && _tagFirstMember)
+            _endLineSaid = true;
+            _ai.SayTurnLine(false, NextTurnPlayerName());
+        }
+
+        // The name of the player whose turn it is (at the turn's first phase, when any change of
+        // player for it has been made).
+        private string TurnPlayerName()
+        {
+            if (_duel.IsFourPlayer)
+                return SideName(_turnSide);
+            return _duel.Player == 0 ? _chatOwn : _chatOpponent;
+        }
+
+        // On our turn: the name of the player who plays next.
+        private string NextTurnPlayerName()
+        {
+            if (_duel.IsFourPlayer)
             {
-                _tagEndLineSaid = true;
-                _ai.SayTagTurnLine(false);
+                // the next player round the table still in the duel
+                for (int k = 1; k < 4; ++k)
+                {
+                    int side = (_turnSide + k) % 4;
+                    if (!_duel.SideOut[side])
+                        return SideName(side);
+                }
+                return null;
             }
+            if (_isFive)
+            {
+                // five turns a side: our next member, or after the fifth the opponents' next one
+                // (their first turn of the duel is their first member's)
+                if (_duel.Turn % 5 != 0)
+                    return FiveName(0, (_fiveActive[0] + 1) % 5);
+                return FiveName(1, _duel.Turn == 5 ? _fiveActive[1] : (_fiveActive[1] + 1) % 5);
+            }
+            if (_isTag && _room.Position >= 0 && _room.Position < 4)
+            {
+                if (_tagOrder == 1 && _duel.Turn % 2 == 0)
+                    return _room.Names[_room.Position ^ 1];    // our partner, playing the second of our two turns
+                // the other team: it changes players at the start of its turn, except at turn 2 in the clockwise order
+                bool swap = _duel.Turn + 1 > (_tagOrder == 1 ? 2 : 1);
+                int member = swap ? 1 - _enemyActiveMember : _enemyActiveMember;
+                return _room.Names[(_room.Position < 2 ? 2 : 0) + member];
+            }
+            return _chatOpponent;
         }
 
         private void OnDamage(BinaryReader packet)
@@ -1871,7 +1948,7 @@ namespace WindBot.Game
 
             BattlePhaseAction battleAction = _ai.OnSelectBattleCmd(battle);
             if (battleAction.Action == BattlePhaseAction.BattleAction.ToEndPhase)
-                SayTagEndTurnLine();
+                SayEndTurnLine();
             if (battleAction.Action == BattlePhaseAction.BattleAction.Activate)
                 _lastActivatedCard = battle.ActivableCards.FirstOrDefault(card => card.ActionIndex[0] == battleAction.Index);
             Connection.Send(CtosMessage.Response, battleAction.ToValue());
@@ -2268,7 +2345,7 @@ namespace WindBot.Game
 
             MainPhaseAction mainAction = _ai.OnSelectIdleCmd(main);
             if (mainAction.Action == MainPhaseAction.MainAction.ToEndPhase)
-                SayTagEndTurnLine();
+                SayEndTurnLine();
             if (mainAction.Action == MainPhaseAction.MainAction.Activate)
                 _lastActivatedCard = main.ActivableCards.FirstOrDefault(card => card.ActionActivateIndex.Values.Contains(mainAction.Index));
             Connection.Send(CtosMessage.Response, mainAction.ToValue());

@@ -70,72 +70,70 @@ namespace WindBot.Game.AI
         // player now playing on our side).
         public string OpponentName { get; set; }
         public string OwnName { get; set; }
-        // Bot Theater: {3} in any line is the speaker's tag partner (in other duels there's none,
-        // so a line without {3} is said instead if there is one).
+        // Bot Theater: {3} in a line is the speaker's tag partner (in other duels there's none,
+        // so a line without {3} is said instead if there is one), except in the turn lines: in a
+        // "newturn" line it's the player who played the turn before, in an "endturn" line the
+        // player who plays next.
         public string PartnerName { get; set; }
 
         // Bot Theater (every mode; it began with the four-player free-for-all, where the game shows
         // what a bot says in a speech bubble from its portrait): the bots only say these: a summon
-        // line the first time they summon a monster in a turn, a "welcome" line the first time they
-        // attack directly in a turn or an "attack" line if that first attack is on a monster, an
-        // "attacked directly" line when they're knocked out (or lose a two-player duel), and a
-        // "direct attack" line when they win.
+        // line when they summon a monster, a "welcome" line when they attack directly or an
+        // "attack" line when they attack a monster, "newturn" and "endturn" lines when their turn
+        // starts and ends, an "attacked directly" line when they're knocked out (or lose a
+        // two-player duel), and a "direct attack" line when they win. The game shows the summon,
+        // attack and turn lines only if the speaker's place on the screen is free (no line showing
+        // there): they're sent marked with SkippableMark. The last two are never skipped.
         public bool FourPlayer { get; set; }
-        private bool _summonedThisTurn;
-        private bool _attackedThisTurn;
 
-        public void OnNewTurnFourPlayer()
-        {
-            _summonedThisTurn = false;
-            _attackedThisTurn = false;
-        }
+        // Bot Theater: the first character of a line the game may skip (taken off before it's shown).
+        public const char SkippableMark = '\u0001';
 
-        // The first attack we declare in a turn. target: the monster attacked (null if it's face-down);
+        // An attack we declare. target: the monster attacked (null if it's face-down);
         // targetPlayer: the player attacked, or the one whose monster is attacked.
-        public void SendFirstAttack(string attacker, string target, string targetPlayer, bool direct)
+        public void SendAttackLine(string attacker, string target, string targetPlayer, bool direct)
         {
-            if (_attackedThisTurn)
-                return;
-            _attackedThisTurn = true;
             if (direct)
-                SendFourPlayerLine(_welcome, attacker, targetPlayer, targetPlayer);
+                SendFourPlayerLine(_welcome, true, attacker, targetPlayer, targetPlayer);
             else
-                SendFourPlayerLine(_attack, attacker, string.IsNullOrEmpty(target) ? _facedownmonstername : target, targetPlayer);
+                SendFourPlayerLine(_attack, true, attacker, string.IsNullOrEmpty(target) ? _facedownmonstername : target, targetPlayer);
         }
 
         // We're knocked out; attacker: what attacked us directly (null if not knocked out that way);
         // byPlayer: the player who knocked us out. {1} is us, {2} that player.
         public void SendKnockedOut(string attacker, string self, string byPlayer)
         {
-            SendFourPlayerLine(_ondirectattack, attacker, self, byPlayer);
+            SendFourPlayerLine(_ondirectattack, false, attacker, self, byPlayer);
         }
 
         // We've won; lastOpponent: the last player knocked out.
         public void SendVictory(string monster, string lastOpponent)
         {
-            SendFourPlayerLine(_directattack, monster, lastOpponent, lastOpponent);
+            SendFourPlayerLine(_directattack, false, monster, lastOpponent, lastOpponent);
         }
 
-        // Tag duels: a "newturn" line when our team's second player starts their turn, or an
-        // "endturn" line when its first player's turn reaches the End Phase. {1} is us, {2} the
-        // opponent now playing, {3} our partner.
-        public void SendTagTurnLine(bool newTurn)
+        // A "newturn" line as our turn starts ({3}: who played the turn before) or an "endturn"
+        // line as it ends ({3}: who plays next). {1} is us, {2} the opponent now playing.
+        public void SendTurnLine(bool newTurn, string otherPlayer)
         {
-            SendFourPlayerLine(newTurn ? _newturn : _endturn, null, OwnName, OpponentName);
+            SendFourPlayerLine(newTurn ? _newturn : _endturn, true, null, OwnName, OpponentName, otherPlayer ?? "you");
         }
 
         // A random line from the list, with args in {0}, {1}... If something is missing (no card
         // name, say), a line that doesn't need it if there is one; else the word for a face-down
-        // monster in {0} and "you" for the rest.
-        private void SendFourPlayerLine(IList<string> array, params string[] args)
+        // monster in {0} and "you" for the rest. skippable: the game may leave it out.
+        private void SendFourPlayerLine(IList<string> array, bool skippable, params string[] args)
         {
             if (!_game._chat || array == null || array.Count == 0)
                 return;
-            // {3}: our tag partner, in every line
-            string[] all = new string[Math.Max(args.Length, 4)];
-            Array.Copy(args, all, args.Length);
-            all[3] = PartnerName;
-            args = all;
+            // {3}: our tag partner, unless the line has its own
+            if (args.Length < 4)
+            {
+                string[] all = new string[4];
+                Array.Copy(args, all, args.Length);
+                all[3] = PartnerName;
+                args = all;
+            }
             List<string> pool = array.Where(line => HasEverything(line, args)).ToList();
             if (pool.Count == 0)
                 pool = array.ToList();
@@ -147,7 +145,8 @@ namespace WindBot.Game.AI
                 return;
             // "on their {1}" with {1} = "their face-down monster": say "their" once
             message = DoubledWord.Replace(message, "$1");
-            _game.Chat(char.ToUpper(message[0]) + message.Substring(1));
+            message = char.ToUpper(message[0]) + message.Substring(1);
+            _game.Chat(skippable ? SkippableMark + message : message);
         }
 
         private static readonly Regex DoubledWord = new Regex(@"\b(their|your|the|my|his|her) \1\b", RegexOptions.IgnoreCase);
@@ -326,11 +325,7 @@ namespace WindBot.Game.AI
         {
             if (FourPlayer)
             {
-                // free-for-all: only the first summon of each turn
-                if (_summonedThisTurn)
-                    return;
-                _summonedThisTurn = true;
-                SendFourPlayerLine(_summon, monster);
+                SendFourPlayerLine(_summon, true, monster);
                 return;
             }
             InternalSendMessage(_summon, monster);

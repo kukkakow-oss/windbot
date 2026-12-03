@@ -211,7 +211,8 @@ namespace WindBot.Game
         /// </summary>
         public void OnNewTurn()
         {
-            _dialogs.OnNewTurnFourPlayer();
+            _summonLineName = null;
+            _attackLineName = null;
             _activatedCards.Clear();
             Executor.OnNewTurn();
         }
@@ -226,6 +227,8 @@ namespace WindBot.Game
             _attackersWithInvalidPreselectedTarget.Clear();
             ClearSelections();
             _selectingPendulumSummon = false;
+            _summonLineName = null;
+            _attackLineName = null;
             if (Duel.Player == 0 && Duel.Phase == DuelPhase.Draw && IsActiveTeammate)
             {
                 _dialogs.SendNewTurn();
@@ -268,13 +271,29 @@ namespace WindBot.Game
         }
 
         /// <summary>
-        /// Four players: one of our monsters is being summoned (by a card effect too); the summon
-        /// line, if this is our first summon this turn.
+        /// Bot Theater: one of our monsters is being summoned (by a card effect too); the summon
+        /// line, unless we said it when we chose to summon it.
         /// </summary>
         public void OnFourPlayerSummon(ClientCard card)
         {
-            if (card != null)
-                _dialogs.SendSummon(card.Name);
+            if (card == null)
+                return;
+            if (_summonLineName != null && card.Name == _summonLineName)
+            {
+                _summonLineName = null;
+                return;
+            }
+            _dialogs.SendSummon(card.Name);
+        }
+
+        // Bot Theater: the monster whose summon line we said when we chose to summon it (so it isn't
+        // said again when the summon happens).
+        private string _summonLineName;
+
+        private void SayChosenSummon(ClientCard card)
+        {
+            _dialogs.SendSummon(card.Name);
+            _summonLineName = card.Name;
         }
 
         /// <summary>
@@ -284,13 +303,31 @@ namespace WindBot.Game
         public System.Action<ClientCard, ClientCard> FourPlayerAttackDecided;
 
         /// <summary>
-        /// Four players: we've declared an attack; the "welcome" line (direct attack) or the
-        /// "attack" line (attack on a monster), if it's our first attack this turn.
+        /// Bot Theater: we've chosen to attack; the "welcome" line (direct attack) or the "attack"
+        /// line (attack on a monster), said before the attack comes.
+        /// </summary>
+        public void SayChosenAttack(string attacker, string target, string targetPlayer, bool direct)
+        {
+            _dialogs.SendAttackLine(attacker, target, targetPlayer, direct);
+            _attackLineName = attacker ?? "";
+        }
+
+        /// <summary>
+        /// Bot Theater: one of our monsters attacks; its line, unless we said it when we chose
+        /// the attack.
         /// </summary>
         public void OnFourPlayerAttack(string attacker, string target, string targetPlayer, bool direct)
         {
-            _dialogs.SendFirstAttack(attacker, target, targetPlayer, direct);
+            if (_attackLineName != null && (attacker ?? "") == _attackLineName)
+            {
+                _attackLineName = null;
+                return;
+            }
+            _dialogs.SendAttackLine(attacker, target, targetPlayer, direct);
         }
+
+        // Bot Theater: the monster whose attack line we said when we chose the attack.
+        private string _attackLineName;
 
         /// <summary>Four players: we've been knocked out (byPlayer: by whom).</summary>
         public void SayKnockedOut(string attacker, string self, string byPlayer)
@@ -320,10 +357,11 @@ namespace WindBot.Game
             _dialogs.PartnerName = partner;
         }
 
-        // Bot Theater, tag duels: our team's turn hand-over lines ("newturn" or "endturn").
-        public void SayTagTurnLine(bool newTurn)
+        // Bot Theater: a turn line ("newturn" or "endturn"); otherPlayer: who played the turn
+        // before, or who plays next.
+        public void SayTurnLine(bool newTurn, string otherPlayer)
         {
-            _dialogs.SendTagTurnLine(newTurn);
+            _dialogs.SendTurnLine(newTurn, otherPlayer);
         }
 
         /// <summary>
@@ -802,7 +840,7 @@ namespace WindBot.Game
                         _selectingPendulumSummon = card.HasType(CardType.Pendulum)
                             && (card == leftScale || card == rightScale);
                         if (!_selectingPendulumSummon)
-                            _dialogs.SendSummon(card.Name);
+                            SayChosenSummon(card);
                         return new MainPhaseAction(MainPhaseAction.MainAction.SpSummon, card.ActionIndex);
                     }
                 }
@@ -810,7 +848,7 @@ namespace WindBot.Game
                 {
                     if (ShouldExecute(exec, card, ExecutorType.Summon))
                     {
-                        _dialogs.SendSummon(card.Name);
+                        SayChosenSummon(card);
                         return new MainPhaseAction(MainPhaseAction.MainAction.Summon, card.ActionIndex);
                     }
                     if (ShouldExecute(exec, card, ExecutorType.SummonOrSet))
@@ -820,7 +858,7 @@ namespace WindBot.Game
                             _dialogs.SendSetMonster();
                             return new MainPhaseAction(MainPhaseAction.MainAction.SetMonster, card.ActionIndex);
                         }
-                        _dialogs.SendSummon(card.Name);
+                        SayChosenSummon(card);
                         return new MainPhaseAction(MainPhaseAction.MainAction.Summon, card.ActionIndex);
                     }
                 }
