@@ -112,10 +112,13 @@ namespace WindBot.Game.AI
             SendFourPlayerLine(_directattack, false, monster, lastOpponent, lastOpponent);
         }
 
-        // A "newturn" line as our turn starts ({3}: who played the turn before) or an "endturn"
-        // line as it ends ({3}: who plays next). {1} is us, {2} the opponent now playing.
+        // A "newturn" line as our turn starts ({3}: who played the turn before; said only
+        // NewTurnChatChance percent of the time) or an "endturn" line as it ends ({3}: who plays
+        // next). {1} is us, {2} the opponent our lines name.
         public void SendTurnLine(bool newTurn, string otherPlayer)
         {
+            if (newTurn && !ChanceToSay(NewTurnChatChance))
+                return;
             SendFourPlayerLine(newTurn ? _newturn : _endturn, true, null, OwnName, OpponentName, otherPlayer ?? "you");
         }
 
@@ -275,6 +278,8 @@ namespace WindBot.Game.AI
         // Bot Theater: the direct-attack lines (attacking directly, or being attacked directly)
         // are only said this often, in percent, so they don't repeat every turn.
         private const int DirectAttackChatChance = 50;
+        // Bot Theater: how often, in percent, a "newturn" line is said.
+        private const int NewTurnChatChance = 50;
 
         private static bool ChanceToSay(int percent)
         {
