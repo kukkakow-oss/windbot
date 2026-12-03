@@ -73,5 +73,8 @@
     "{0}, use your power before it's too late!",
     "{0}, now's your chance to use your technique!",
     "Now, {0}!"
+  ],
+  "ritualspell": [
+    "I fulfill the {0}!"
   ]
 }

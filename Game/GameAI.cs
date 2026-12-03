@@ -349,10 +349,10 @@ namespace WindBot.Game
             bool quick = (kind & 0x4) != 0;
             if (IsType(card, CardType.Monster))
             {
-                // a monster's effect (not a Pendulum Scale's activation or a Pendulum effect, nor
-                // a monster that's become a Spell)
-                if (!activation && location != CardLocation.SpellZone)
-                    _dialogs.SendMonsterEffectLine(card.Name, quick);
+                if (activation)
+                    _dialogs.SendSpellTrapLine(card.Name, false);   // a Pendulum Scale
+                else if (location != CardLocation.SpellZone)
+                    _dialogs.SendMonsterEffectLine(card.Name, quick);   // (not a Pendulum effect, nor a monster that's become a Spell)
                 return;
             }
             if (!activation)
@@ -368,7 +368,9 @@ namespace WindBot.Game
                 _dialogs.SendCounterTrapLine(card.Name);
             else if (IsType(card, CardType.QuickPlay) || IsType(card, CardType.Trap))
                 _dialogs.SendSpellTrapLine(card.Name, answersOpponent);
-            else if (fromHand && !IsType(card, CardType.Ritual))
+            else if (IsType(card, CardType.Ritual))
+                _dialogs.SendRitualSpellLine(card.Name);
+            else if (fromHand)
                 _dialogs.SendSpellTrapLine(card.Name, false);   // a Normal or Continuous Spell
         }
 

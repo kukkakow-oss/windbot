@@ -56,6 +56,8 @@ namespace WindBot.Game.AI
         public string[] monstereffect { get; set; }
         [DataMember]
         public string[] quickeffect { get; set; }
+        [DataMember]
+        public string[] ritualspell { get; set; }
     }
     public class Dialogs
     {
@@ -83,6 +85,7 @@ namespace WindBot.Game.AI
         private string[] _countertrap;
         private string[] _monstereffect;
         private string[] _quickeffect;
+        private string[] _ritualspell;
 
         // Bot Theater: what goes in the attack lines. {0} is the attacking monster, {1} the monster
         // attacked (for a direct attack, the player attacked) and {2} the player attacked or the
@@ -170,10 +173,6 @@ namespace WindBot.Game.AI
                 return;
             // "on their {1}" with {1} = "their face-down monster": say "their" once
             message = DoubledWord.Replace(message, "$1");
-            // a name that ends in "!" or "?" followed by the line's "!": just the name's
-            foreach (string arg in args)
-                if (!string.IsNullOrEmpty(arg) && (arg.EndsWith("!") || arg.EndsWith("?")))
-                    message = message.Replace(arg + "!", arg);
             message = char.ToUpper(message[0]) + message.Substring(1);
             _game.Chat(skippable ? SkippableMark + message : message);
         }
@@ -256,8 +255,9 @@ namespace WindBot.Game.AI
         //   {1}: "the" and its name in lower case, or for a name in exceptions.txt, its name in
         //   sentence case (only the first letter a capital).
         private static readonly string[] DefaultEquipSpell = { "Take {1}, {0}!" };
-        // spelltrap: a Normal or Continuous Spell from the hand, or a Quick-Play Spell or a Normal
-        //   or Continuous Trap that isn't answering an opponent. {0}: its name in sentence case.
+        // spelltrap: a Normal or Continuous Spell from the hand, a Quick-Play Spell or a Normal or
+        //   Continuous Trap that isn't answering an opponent, or a Pendulum Scale. {0}: its name in
+        //   sentence case.
         private static readonly string[] DefaultSpellTrap = { "{0}!" };
         // response: a Quick-Play Spell or a Normal or Continuous Trap answering an opponent's
         //   activation, summon or attack. {0}: its name in sentence case.
@@ -290,6 +290,10 @@ namespace WindBot.Game.AI
             "{0}, now's your chance to use your technique!",
             "Now, {0}!",
         };
+        // ritualspell: a Ritual Spell, said only RitualSpellChatChance percent of the time. {0}: its
+        //   name in lower case.
+        private static readonly string[] DefaultRitualSpell = { "I fulfill the {0}!" };
+        private const int RitualSpellChatChance = 50;
         // A card on the "*" list in exceptions.txt: only its name.
         private static readonly string[] NameOnly = { "{0}!" };
 
@@ -377,6 +381,12 @@ namespace WindBot.Game.AI
             SendFourPlayerLine(response ? _response ?? DefaultResponse : _spelltrap ?? DefaultSpellTrap, true, SentenceCase(name));
         }
 
+        public void SendRitualSpellLine(string name)
+        {
+            if (ChanceToSay(RitualSpellChatChance))
+                SendFourPlayerLine(_ritualspell ?? DefaultRitualSpell, true, name.ToLowerInvariant());
+        }
+
         public void SendCounterTrapLine(string name)
         {
             SendFourPlayerLine(_countertrap ?? DefaultCounterTrap, true, name.ToLowerInvariant(), SentenceCase(name));
@@ -415,6 +425,7 @@ namespace WindBot.Game.AI
                 _countertrap = data.countertrap;
                 _monstereffect = data.monstereffect;
                 _quickeffect = data.quickeffect;
+                _ritualspell = data.ritualspell;
             }
         }
 
