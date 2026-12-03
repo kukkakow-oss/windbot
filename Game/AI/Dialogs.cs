@@ -121,7 +121,18 @@ namespace WindBot.Game.AI
             if (direct)
                 SendFourPlayerLine(_welcome, true, attacker, targetPlayer, targetPlayer);
             else
-                SendFourPlayerLine(_attack, true, attacker, string.IsNullOrEmpty(target) ? _facedownmonstername : target, targetPlayer);
+                SendFourPlayerLine(_attack, true, ShortName(attacker), string.IsNullOrEmpty(target) ? _facedownmonstername : target, targetPlayer);
+        }
+
+        // Bot Theater: in "attack", "directattack", "monstereffect" and "quickeffect" lines, {0}
+        // (the monster) is only its name up to the first comma: "Albaz, attack!" for "Albaz, the
+        // Ashened".
+        private static string ShortName(string name)
+        {
+            if (string.IsNullOrEmpty(name))
+                return name;
+            int comma = name.IndexOf(',');
+            return comma > 0 ? name.Substring(0, comma).TrimEnd() : name;
         }
 
         // We're knocked out; attacker: what attacked us directly (null if not knocked out that way);
@@ -134,7 +145,7 @@ namespace WindBot.Game.AI
         // We've won; lastOpponent: the last player knocked out.
         public void SendVictory(string monster, string lastOpponent)
         {
-            SendFourPlayerLine(_directattack, false, monster, lastOpponent, lastOpponent);
+            SendFourPlayerLine(_directattack, false, ShortName(monster), lastOpponent, lastOpponent);
         }
 
         // A "newturn" line as our turn starts ({3}: who played the turn before; said only
@@ -394,7 +405,7 @@ namespace WindBot.Game.AI
 
         public void SendMonsterEffectLine(string monster, bool quickEffect)
         {
-            SendFourPlayerLine(quickEffect ? _quickeffect ?? DefaultQuickEffect : _monstereffect ?? DefaultMonsterEffect, true, monster);
+            SendFourPlayerLine(quickEffect ? _quickeffect ?? DefaultQuickEffect : _monstereffect ?? DefaultMonsterEffect, true, ShortName(monster));
         }
 
         private void Load(string dialogfilename)
