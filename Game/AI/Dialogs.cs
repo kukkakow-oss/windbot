@@ -126,14 +126,42 @@ namespace WindBot.Game.AI
         }
 
         // Bot Theater: in "attack", "directattack", "monstereffect" and "quickeffect" lines, {0}
-        // (the monster) is only its name up to the first comma: "Albaz, attack!" for "Albaz, the
-        // Ashened".
+        // (the monster) is only its name up to the first comma ("Albaz, attack!" for "Albaz, the
+        // Ashened"), or, with no comma, up to "the" if that's the first word starting with a small
+        // letter ("Maestroke" for "Maestroke the Symphony Djinn", but "Keeper of the Shrine"
+        // stays whole). The names below stay whole too: cut at "the", they'd read oddly.
+        private static readonly HashSet<string> KeepWholeName = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Beyond the Pendulum",
+            "Exceed the Pendulum",
+            "Confronting the \"C\"",
+            "Muckraker From the Underworld",
+            "Tour Bus From the Underworld",
+            "Tour Guide From the Underworld",
+            "Soaring Eagle Above the Searing Land",
+            "The Shadow Who Controls the Dark",
+        };
+
         private static string ShortName(string name)
         {
             if (string.IsNullOrEmpty(name))
                 return name;
             int comma = name.IndexOf(',');
-            return comma > 0 ? name.Substring(0, comma).TrimEnd() : name;
+            if (comma > 0)
+                return name.Substring(0, comma).TrimEnd();
+            if (KeepWholeName.Contains(name.Trim()))
+                return name;
+            string[] words = name.Split(' ');
+            for (int i = 0; i < words.Length; ++i)
+            {
+                if (words[i].Length > 0 && char.IsLower(words[i][0]))
+                {
+                    if (words[i] == "the" && i > 0)
+                        return string.Join(" ", words, 0, i);
+                    break;
+                }
+            }
+            return name;
         }
 
         // We're knocked out; attacker: what attacked us directly (null if not knocked out that way);
