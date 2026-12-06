@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Globalization;
 using System.IO;
 using System.Collections.Generic;
 using System.Linq;
@@ -250,9 +251,156 @@ namespace WindBot.Game.AI
         public void UseFourPlayerLines()
         {
             const string fourPlayerFile = "4ffa";
-            if (File.Exists(Path.Combine("Dialogs", fourPlayerFile + ".json")))
-                Load(fourPlayerFile);
+            string path = Path.Combine("Dialogs", fourPlayerFile + ".json");
+            if (File.Exists(path))
+            {
+                // A mistake in the file mustn't stop the bot using the Bot Theater line rules: it
+                // keeps the lines it has (the usual dialog file's, and the built-in ones for the
+                // lists that have them) and says in its log where the mistake is.
+                try
+                {
+                    Load(fourPlayerFile);
+                }
+                catch (Exception ex)
+                {
+                    string where = null;
+                    try
+                    {
+                        where = FindJsonMistake(File.ReadAllText(path));
+                    }
+                    catch (Exception)
+                    {
+                    }
+                    Logger.WriteErrorLine("Dialogs/" + fourPlayerFile + ".json has a mistake"
+                        + (where != null ? " on " + where : "") + " (" + ex.Message
+                        + "). Using the standard lines until it's fixed.");
+                }
+            }
             LoadNameRules();
+        }
+
+        // ---- Finding a mistake in a JSON file (the reader used above doesn't say where it is) ----
+        private class JsonMistake : Exception
+        {
+            public readonly int Position;
+            public JsonMistake(int position)
+            {
+                Position = position;
+            }
+        }
+
+        // Where the first mistake in the text is, as "line L, column C: <the line>", or null if
+        // none is found.
+        private static string FindJsonMistake(string text)
+        {
+            int i = 0;
+            int at;
+            try
+            {
+                JsonValue(text, ref i);
+                JsonSpace(text, ref i);
+                if (i >= text.Length)
+                    return null;
+                at = i;
+            }
+            catch (JsonMistake mistake)
+            {
+                at = Math.Min(mistake.Position, text.Length);
+            }
+            int lineStart = text.LastIndexOf('\n', Math.Max(0, at - 1)) + 1;
+            if (at == 0)
+                lineStart = 0;
+            int lineEnd = text.IndexOf('\n', lineStart);
+            if (lineEnd < 0)
+                lineEnd = text.Length;
+            int line = 1;
+            for (int k = 0; k < lineStart; ++k)
+                if (text[k] == '\n')
+                    ++line;
+            return "line " + line + ", column " + (at - lineStart + 1) + ": " + text.Substring(lineStart, lineEnd - lineStart).Trim();
+        }
+
+        private static void JsonSpace(string s, ref int i)
+        {
+            while (i < s.Length && char.IsWhiteSpace(s[i]))
+                ++i;
+        }
+
+        private static void JsonExpect(string s, ref int i, char c)
+        {
+            JsonSpace(s, ref i);
+            if (i >= s.Length || s[i] != c)
+                throw new JsonMistake(i);
+            ++i;
+        }
+
+        private static void JsonString(string s, ref int i)
+        {
+            JsonSpace(s, ref i);
+            if (i >= s.Length || s[i] != '"')
+                throw new JsonMistake(i);
+            ++i;
+            while (i < s.Length && s[i] != '"')
+            {
+                if (s[i] == '\n')
+                    throw new JsonMistake(i);
+                if (s[i] == '\\')
+                    ++i;
+                ++i;
+            }
+            if (i >= s.Length)
+                throw new JsonMistake(i);
+            ++i;
+        }
+
+        private static void JsonValue(string s, ref int i)
+        {
+            JsonSpace(s, ref i);
+            if (i >= s.Length)
+                throw new JsonMistake(i);
+            char c = s[i];
+            if (c == '{' || c == '[')
+            {
+                char close = c == '{' ? '}' : ']';
+                ++i;
+                JsonSpace(s, ref i);
+                if (i < s.Length && s[i] == close)
+                {
+                    ++i;
+                    return;
+                }
+                while (true)
+                {
+                    if (c == '{')
+                    {
+                        JsonString(s, ref i);
+                        JsonExpect(s, ref i, ':');
+                    }
+                    JsonValue(s, ref i);
+                    JsonSpace(s, ref i);
+                    if (i < s.Length && s[i] == ',')
+                    {
+                        ++i;
+                        continue;
+                    }
+                    JsonExpect(s, ref i, close);
+                    return;
+                }
+            }
+            if (c == '"')
+            {
+                JsonString(s, ref i);
+                return;
+            }
+            int start = i;
+            while (i < s.Length && (char.IsLetterOrDigit(s[i]) || s[i] == '-' || s[i] == '+' || s[i] == '.'))
+                ++i;
+            string word = s.Substring(start, i - start);
+            double number;
+            if (word == "true" || word == "false" || word == "null"
+                || (word.Length > 0 && double.TryParse(word, NumberStyles.Float, CultureInfo.InvariantCulture, out number)))
+                return;
+            throw new JsonMistake(start);
         }
 
         // ---- Bot Theater: lines for the cards and effects we activate ----
