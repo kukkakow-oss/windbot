@@ -34,6 +34,8 @@ namespace WindBot.Game.AI.Decks
     //    weakest attacker that wins each fight); in Main Phase 1 monsters with a part
     //    in that plan go to Attack Position, and others only when their ATK beats both
     //    their own DEF and every opposing monster left standing
+    //  - a monster whose DEF beats the ATK of every opposing monster that could attack it
+    //    defends, unless that turn's attacks destroy every one whose ATK beats its ATK
     //  - FLIP monsters are only flipped when their effect has a use and a valid target
     //  - no effects that cost more LP than we have
     [Deck("Smart", "AI_Test", "Test")]
@@ -1556,31 +1558,64 @@ namespace WindBot.Game.AI.Decks
         // Attack Position (true) or defending (false), for a monster being summoned, Set or
         // repositioned ("self" is the monster itself when it's already on the field; newCardId
         // the card about to be summoned otherwise):
-        //  - in Main Phase 1, with a Battle Phase ahead: attack if the monster has a part in
-        //    this turn's battle plan (see "Battle plan" below)
+        //  - it defends if its DEF is higher than the ATK of every opposing monster that could
+        //    attack it (in five-a-side, only the one straight across), unless this turn's
+        //    attacks destroy every one of those whose ATK is higher than its ATK, or win the
+        //    duel (see DefendsSafely)
+        //  - otherwise, in Main Phase 1 with a Battle Phase ahead: attack if the monster has a
+        //    part in this turn's battle plan (see "Battle plan" below)
         //  - otherwise, attack if its ATK is higher than its DEF and higher than the ATK of
-        //    every opponent's monster we know of that will still be there after our attacks
-        //    (all of them, when we don't get to attack this turn)
+        //    every opposing monster we know of that could attack it and will still be there
+        //    after our attacks (all of them, when we don't get to attack this turn)
         private bool SummonToAttack(int atk, int def, ClientCard self = null, int newCardId = 0)
         {
             BattlePlan plan = null;
+            bool inPlan = false;
             if (CanAttackThisTurn(self))
             {
                 Fighter extra = self == null ? NewFighter(null, atk, newCardId) : null;
                 plan = MainPhasePlan(extra);
-                if (plan.Attacks.Keys.Any(f => self != null ? f.Card == self : f == extra))
-                    return true;
+                inPlan = plan.Attacks.Keys.Any(f => self != null ? f.Card == self : f == extra);
             }
-            return atk > 0 && atk > def && atk > StrongestSurvivorAtk(plan);
+            if (DefendsSafely(atk, def, self, plan))
+                return false;
+            if (inPlan)
+                return true;
+            return atk > 0 && atk > def && atk > StrongestSurvivorAtk(plan, self);
         }
 
-        // The highest ATK among the opponent's monsters we know of (face-up, or face-down but
-        // identified), leaving out the ones our battle plan destroys. -1 if there are none.
-        private int StrongestSurvivorAtk(BattlePlan plan)
+        // The opposing monsters we know of (face-up, or face-down but identified) that could
+        // attack this monster of ours (null: one about to be summoned): in five-a-side only the
+        // one straight across, otherwise all of them. With the ATK we know them by.
+        private List<KeyValuePair<ClientCard, int>> KnownAttackersOf(ClientCard self)
         {
             return Enemy.GetMonsters()
-                .Where(m => (m.IsFaceup() || m.Id != 0) && (plan == null || !plan.Destroyed.Contains(m)))
-                .Select(m => m.IsFaceup() ? m.Attack : (m.Data != null ? m.Data.Attack : 0))
+                .Where(m => (m.IsFaceup() || m.Id != 0) && AI.FacesAcross(self, m))
+                .Select(m => new KeyValuePair<ClientCard, int>(m, m.IsFaceup() ? m.Attack : (m.Data != null ? m.Data.Attack : 0)))
+                .ToList();
+        }
+
+        // Whether a monster (ATK atk, DEF def) should defend because Defense Position keeps it
+        // safe: its DEF is higher than the ATK of every opposing monster that could attack it,
+        // and one of those whose ATK is higher than its ATK is still there after this turn's
+        // attacks (plan; null if we don't attack this turn). Not when those attacks win the duel.
+        private bool DefendsSafely(int atk, int def, ClientCard self, BattlePlan plan)
+        {
+            if (plan != null && plan.Lethal)
+                return false;
+            List<KeyValuePair<ClientCard, int>> attackers = KnownAttackersOf(self);
+            if (attackers.Count == 0 || attackers.Any(a => a.Value >= def))
+                return false;
+            return attackers.Any(a => a.Value > atk && (plan == null || !plan.Destroyed.Contains(a.Key)));
+        }
+
+        // The highest ATK among the opposing monsters we know of that could attack this monster
+        // (see KnownAttackersOf), leaving out the ones our battle plan destroys. -1 if there are none.
+        private int StrongestSurvivorAtk(BattlePlan plan, ClientCard self)
+        {
+            return KnownAttackersOf(self)
+                .Where(a => plan == null || !plan.Destroyed.Contains(a.Key))
+                .Select(a => a.Value)
                 .DefaultIfEmpty(-1).Max();
         }
 
@@ -1755,6 +1790,7 @@ namespace WindBot.Game.AI.Decks
             public Dictionary<Fighter, Defender> Attacks = new Dictionary<Fighter, Defender>();  // null: direct attack
             public HashSet<ClientCard> Destroyed = new HashSet<ClientCard>();
             public long Score;
+            public bool Lethal;          // it brings the opponent's LP to 0
         }
 
         private Fighter NewFighter(ClientCard card, int power, int cardId)
@@ -1959,7 +1995,10 @@ namespace WindBot.Game.AI.Decks
                     return;
                 score += damage;
                 if (lifePoints > 0 && damage >= lifePoints)
+                {
                     score += 1000000000L;   // that's the duel
+                    plan.Lethal = true;
+                }
                 score = score * 1000 - strength;   // equal plans: the one using weaker attackers
                 if (score > 0 && (best.Attacks.Count == 0 || score > best.Score))
                 {
