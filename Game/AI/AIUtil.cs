@@ -221,6 +221,17 @@ namespace WindBot.Game.AI
 
         public ClientCard GetPZone(int player, int id)
         {
+            if (Duel.IsSpeedSquare && player == 0)
+            {
+                // Speed Square: our Pendulum Zones are corners we share, so a neighbour's Pendulum
+                // Scale may be there (and counts for our Pendulum Summon): our left one is the next
+                // player's right one, our right one the previous player's left one.
+                ClientCard own = Duel.Fields[0].SpellZone[id * 4];
+                if (own != null)
+                    return own;
+                ClientField neighbour = Duel.Sides[id == 0 ? 1 : 3];
+                return neighbour.SpellZone != null ? neighbour.SpellZone[id == 0 ? 4 : 0] : null;
+            }
             if (Duel.IsNewRule)
             {
                 return Duel.Fields[player].SpellZone[id * 4];

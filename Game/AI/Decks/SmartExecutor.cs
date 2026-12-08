@@ -1586,11 +1586,13 @@ namespace WindBot.Game.AI.Decks
 
         // The opposing monsters we know of (face-up, or face-down but identified) that could
         // attack this monster of ours (null: one about to be summoned): in five-a-side only the
-        // one straight across, otherwise all of them. With the ATK we know them by.
+        // one straight across; in Speed Square those whose zones face us (and the ones in Extra
+        // Monster Zones, which may attack anyone); otherwise all of them. With the ATK we know
+        // them by.
         private List<KeyValuePair<ClientCard, int>> KnownAttackersOf(ClientCard self)
         {
             return Enemy.GetMonsters()
-                .Where(m => (m.IsFaceup() || m.Id != 0) && AI.FacesAcross(self, m))
+                .Where(m => (m.IsFaceup() || m.Id != 0) && AI.CanBeAttackedBy(self, m))
                 .Select(m => new KeyValuePair<ClientCard, int>(m, m.IsFaceup() ? m.Attack : (m.Data != null ? m.Data.Attack : 0)))
                 .ToList();
         }
@@ -1862,8 +1864,8 @@ namespace WindBot.Game.AI.Decks
         private Outcome Fight(Fighter f, ClientCard defender, bool inBattle)
         {
             Outcome o = new Outcome();
-            if (!AI.FacesAcross(f.Card, defender))
-                return o;   // five-a-side: only straight across
+            if (!AI.CanAttackTarget(f.Card, defender))
+                return o;   // five-a-side: only straight across; Speed Square: only the player its zone faces
             int power, toughness;
             if (f.Card != null)
             {
@@ -1972,6 +1974,7 @@ namespace WindBot.Game.AI.Decks
                 for (int i = 0; i < fighters.Count; ++i)
                 {
                     // Five-a-side: a monster attacks directly when nothing is left straight across.
+                    // Speed Square: when a player it may attack has nothing left.
                     bool open = allGone;
                     if (AI.FiveColumns)
                     {
@@ -1981,6 +1984,8 @@ namespace WindBot.Game.AI.Decks
                                 && !(assigned[d] >= 0 && outcomes[assigned[d], d].Destroys))
                                 open = false;
                     }
+                    else if (AI.SpeedSquare)
+                        open = AI.OpenToDirectAttack(fighters[i].Card, plan.Destroyed);
                     if (used[i] || !(open || fighters[i].Direct))
                         continue;
                     if (fighters[i].Power <= 0 && !fighters[i].AttackEffect)

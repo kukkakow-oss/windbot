@@ -9,6 +9,8 @@ namespace WindBot.Game
         public bool IsNewRule { get; set; }
         public bool IsNewRule2020 { get; set; }
         public bool DeckReversed { get; set; }
+        // Bot Theater: four players on the 7x7 Speed Square field (see GameAI.SpeedSquare)
+        public bool IsSpeedSquare { get; set; }
 
         public ClientField[] Fields { get; private set; }
 
@@ -291,6 +293,7 @@ namespace WindBot.Game
         public void SetupTwoPlayer()
         {
             IsFourPlayer = false;
+            IsSpeedSquare = false;
             Seat = 0;
             Sides = Fields;
             for (int i = 0; i < SideOut.Length; ++i)
@@ -311,6 +314,26 @@ namespace WindBot.Game
                 SideOut[i] = false;
             for (int i = 0; i < 4; ++i)
                 SideTeam[i] = i;
+        }
+
+        /// <summary>
+        /// Four players: the side (1-3) of an opponent's card in a Monster Zone (the combined
+        /// enemy field doesn't say whose it is), or -1.
+        /// </summary>
+        public int SideOfMonster(ClientCard card)
+        {
+            if (!IsFourPlayer || card == null)
+                return -1;
+            for (int side = 1; side < 4; ++side)
+            {
+                ClientCard[] zones = Sides[side].MonsterZone;
+                if (zones == null)
+                    continue;
+                for (int i = 0; i < zones.Length; ++i)
+                    if (zones[i] == card)
+                        return side;
+            }
+            return -1;
         }
 
         /// <summary>

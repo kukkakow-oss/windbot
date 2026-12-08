@@ -694,6 +694,10 @@ namespace WindBot.Game
                     packet.ReadByte();
             }
             _duel.SetTeams(teams);
+            // Then 1 for Speed Square (the 7x7 field, where attacks follow the attacker's zone).
+            _duel.IsSpeedSquare = packet.BaseStream.Length - packet.BaseStream.Position >= 1 && (packet.ReadByte() & 1) != 0;
+            if (_duel.IsSpeedSquare)
+                Logger.DebugWriteLine("Speed Square: attacks follow each monster's zone.");
             for (int s = 0; s < 4; ++s)
             {
                 int side = GetSide(s);

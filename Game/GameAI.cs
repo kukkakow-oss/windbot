@@ -2,6 +2,7 @@ using System.Linq;
 using System.Collections.Generic;
 using System.Threading;
 using WindBot.Game.AI;
+using YGOSharp.OCGWrapper;
 using YGOSharp.OCGWrapper.Enums;
 
 namespace WindBot.Game
@@ -71,6 +72,93 @@ namespace WindBot.Game
                 return true;
             int column = ours != null ? ColumnOf(ours) : OwnColumn;
             return 4 - ColumnOf(theirs) == column;
+        }
+
+        /// <summary>
+        /// Bot Theater, Speed Square (SPEED_SQUARE.md in the game's repository): four players on
+        /// the 7x7 field. A monster in Main Monster Zone 1, 2 or 3 may only attack the player its
+        /// zone faces (their monsters, wherever they are, or them directly when they have none):
+        /// zone 1 the next player (side 1), zone 2 the one across (side 2), zone 3 the one before
+        /// (side 3); one in an Extra Monster Zone may attack any of them.
+        /// </summary>
+        public bool SpeedSquare { get { return Duel.IsFourPlayer && Duel.IsSpeedSquare; } }
+
+        /// <summary>
+        /// Speed Square: the side (1-3) our monster may attack, or -1 for any (an Extra Monster
+        /// Zone, a monster still to come (null), or any other duel).
+        /// </summary>
+        public int FacedSide(ClientCard ours)
+        {
+            if (!SpeedSquare || ours == null || ours.Location != CardLocation.MonsterZone)
+                return -1;
+            return (ours.Sequence >= 1 && ours.Sequence <= 3) ? ours.Sequence : -1;
+        }
+
+        /// <summary>
+        /// Speed Square: the side (1-3) an opponent's monster may attack, or -1 for any (an Extra
+        /// Monster Zone, or any other duel).
+        /// </summary>
+        public int TargetSideOf(ClientCard theirs)
+        {
+            if (!SpeedSquare || theirs == null || theirs.Location != CardLocation.MonsterZone)
+                return -1;
+            int side = Duel.SideOfMonster(theirs);
+            if (side < 0 || theirs.Sequence < 1 || theirs.Sequence > 3)
+                return -1;
+            return (side + theirs.Sequence) % 4;
+        }
+
+        /// <summary>
+        /// Whether our monster (null: one still to come) may attack this opponent's monster:
+        /// five-a-side, only straight across; Speed Square, only the player its zone faces.
+        /// </summary>
+        public bool CanAttackTarget(ClientCard ours, ClientCard theirs)
+        {
+            if (SpeedSquare)
+            {
+                int faced = FacedSide(ours);
+                return faced < 0 || theirs == null || Duel.SideOfMonster(theirs) == faced;
+            }
+            return FacesAcross(ours, theirs);
+        }
+
+        /// <summary>
+        /// Whether this opponent's monster may attack our monster (null: one still to come):
+        /// five-a-side, only straight across; Speed Square, only if its zone faces us (wherever
+        /// our monster is).
+        /// </summary>
+        public bool CanBeAttackedBy(ClientCard ours, ClientCard theirs)
+        {
+            if (SpeedSquare)
+            {
+                int target = TargetSideOf(theirs);
+                return target < 0 || target == 0;
+            }
+            return FacesAcross(ours, theirs);
+        }
+
+        /// <summary>
+        /// Speed Square: whether our monster (null: one still to come) may attack an opponent
+        /// directly now, ignoring the given monsters (ones a planned attack destroys): one it
+        /// may attack, still in the duel, with no other monsters.
+        /// </summary>
+        public bool OpenToDirectAttack(ClientCard ours, ICollection<ClientCard> gone)
+        {
+            int faced = FacedSide(ours);
+            for (int side = 1; side < 4; ++side)
+            {
+                if ((faced >= 0 && side != faced) || Duel.SideOut[side] || !Duel.IsOpponent(side))
+                    continue;
+                ClientCard[] zones = Duel.Sides[side].MonsterZone;
+                bool empty = true;
+                if (zones != null)
+                    foreach (ClientCard m in zones)
+                        if (m != null && (gone == null || !gone.Contains(m)))
+                            empty = false;
+                if (empty)
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>
@@ -609,9 +697,10 @@ namespace WindBot.Game
                 {
                     ClientCard attacker = attackers[k];
                     attacker.IsLastAttacker = (k == attackers.Count - 1);
-                    // five-a-side: only the monsters straight across from this attacker
-                    IList<ClientCard> targets = FiveColumns
-                        ? defenders.Where(d => FacesAcross(attacker, d)).ToList() : defenders;
+                    // five-a-side: only the monsters straight across from this attacker;
+                    // Speed Square: only those of the player its zone faces
+                    IList<ClientCard> targets = (FiveColumns || SpeedSquare)
+                        ? defenders.Where(d => CanAttackTarget(attacker, d)).ToList() : defenders;
                     result = Executor.OnSelectAttackTarget(attacker, targets);
                     if (result != null)
                         return result;
@@ -1038,6 +1127,8 @@ namespace WindBot.Game
                 filter &= executor_selected;
             else if ((selector_selected & filter) > 0)
                 filter &= selector_selected;
+            else if (SpeedSquare && player == 0 && location == CardLocation.MonsterZone)
+                filter = SpeedSquareZone(cardId, filter);
 
             // TODO: Some helpers for prefering linked zones or non-linked zones
 
@@ -1060,6 +1151,56 @@ namespace WindBot.Game
                 if ((filter & Zones.z1) != 0) sequence = 7;
             }
             return 1u << (player * 16 + (location == CardLocation.MonsterZone ? 0 : 8) + sequence);
+        }
+
+        /// <summary>
+        /// Speed Square: the Monster Zone (one bit of filter) for a monster of ours, by what it
+        /// could attack from there: an Extra Monster Zone (anyone) first; then the Main Monster
+        /// Zone facing a player with no monsters, then one facing a monster its ATK beats, the
+        /// player with fewer LP first; never one facing a player who is out, if there's another.
+        /// Between equals, a corner (shared with one neighbour) before the centre (shared with
+        /// both, as their Extra Monster Zone).
+        /// </summary>
+        private int SpeedSquareZone(int cardId, int filter)
+        {
+            NamedCard data = NamedCard.Get(cardId);
+            int atk = data != null ? System.Math.Max(0, data.Attack) : 0;
+            int best = -1;
+            double bestScore = double.MinValue;
+            for (int seq = 0; seq < 7; ++seq)
+            {
+                if ((filter & (1 << seq)) == 0)
+                    continue;
+                double score;
+                if (seq >= 5)
+                    score = 4;
+                else if (seq < 1 || seq > 3)
+                    score = -1;
+                else
+                {
+                    int side = seq;
+                    if (Duel.SideOut[side] || !Duel.IsOpponent(side))
+                        score = -10;
+                    else
+                    {
+                        List<ClientCard> theirs = Duel.Sides[side].GetMonsters();
+                        if (theirs.Count == 0)
+                            score = 3;
+                        else if (atk > 0 && theirs.Any(m => m.IsFaceup() && m.GetDefensePower() < atk))
+                            score = 2;
+                        else
+                            score = 0;
+                        score -= Duel.Sides[side].LifePoints / 1000000.0;
+                        score -= (seq == 2) ? 0.5 : 0.25;
+                    }
+                }
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    best = seq;
+                }
+            }
+            return best >= 0 ? (1 << best) : filter;
         }
 
         public uint OnSelectDisfield(int hint, int count, uint available)
