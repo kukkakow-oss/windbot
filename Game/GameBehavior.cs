@@ -536,6 +536,10 @@ namespace WindBot.Game
             {
                 _ownChainKind = data;
             }
+            if (type == 21) // Bot Theater: HINT_BOT_FUTILE, an effect in the list that comes next not to activate
+            {
+                _futile.Add(data);
+            }
             if (type == 11) // HINT_ZONE
             {
                 Logger.DebugWriteLine("HINT_ZONE received: player=" + player + ", zone=" + data);
@@ -1763,6 +1767,12 @@ namespace WindBot.Game
         private int _ownChainKind = -1;
         private bool _chainAnswersOpponent;
 
+        // Bot Theater, Speed Square: the effects (their places in the list of the idle, battle or
+        // chain prompt that follows) that only summon and could only be activated thanks to the
+        // full-field rule with no zone at all, so everything they summon would go to the GY
+        // (the game's HINT_BOT_FUTILE). We never activate those.
+        private readonly HashSet<int> _futile = new HashSet<int>();
+
         // Bot Theater: whether a chain link we add now answers an opponent: the link before it is
         // theirs, or with no chain the moment is just after their summon or their attack
         // (othersTiming: the game's timing hint for the other players).
@@ -1969,13 +1979,14 @@ namespace WindBot.Game
                 int desc = packet.ReadInt32();
 
                 ClientCard card = _duel.GetCard(con, loc, seq);
-                if (card != null)
+                if (card != null && !_futile.Contains(i))
                 {
                     card.ActionIndex[0] = i;
                     battle.ActivableCards.Add(card);
                     battle.ActivableDescs.Add(desc);
                 }
             }
+            _futile.Clear();
 
             count = packet.ReadByte();
             for (int i = 0; i < count; ++i)
@@ -2255,6 +2266,31 @@ namespace WindBot.Game
                 forces.Add(forced);
             }
 
+            // Speed Square: leave out the effects whose summons would all go to the GY (unless a
+            // chain link is forced and there's nothing else).
+            List<int> places = new List<int>();
+            for (int i = 0; i < cards.Count; ++i)
+                if (!_futile.Contains(i))
+                    places.Add(i);
+            _futile.Clear();
+            if (places.Count < cards.Count && !(forced && places.Count == 0))
+            {
+                if (places.Count == 0)
+                {
+                    Connection.Send(CtosMessage.Response, -1);
+                    return;
+                }
+                cards = places.Select(k => cards[k]).ToList();
+                descs = places.Select(k => descs[k]).ToList();
+                forces = places.Select(k => forces[k]).ToList();
+            }
+            else
+            {
+                places.Clear();
+                for (int i = 0; i < cards.Count; ++i)
+                    places.Add(i);
+            }
+
             if (cards.Count == 0)
             {
                 Connection.Send(CtosMessage.Response, -1);
@@ -2266,7 +2302,7 @@ namespace WindBot.Game
                 PauseBeforeAction();
                 _lastActivatedCard = cards[0];
                 _chainAnswersOpponent = AnswersOpponent(hint2);
-                Connection.Send(CtosMessage.Response, 0);
+                Connection.Send(CtosMessage.Response, places[0]);
                 return;
             }
 
@@ -2275,6 +2311,7 @@ namespace WindBot.Game
             {
                 _lastActivatedCard = cards[chainResult];
                 _chainAnswersOpponent = AnswersOpponent(hint2);
+                chainResult = places[chainResult];
             }
             if (chainResult != -1)
                 PauseBeforeAction(); // pause only when actually activating something
@@ -2397,7 +2434,7 @@ namespace WindBot.Game
                 int desc = packet.ReadInt32();
 
                 ClientCard card = _duel.GetCard(con, loc, seq);
-                if (card == null) continue;
+                if (card == null || _futile.Contains(i)) continue;
                 card.ActionIndex[5] = i;
                 if (card.ActionActivateIndex.ContainsKey(desc))
                     card.ActionActivateIndex.Remove(desc);
@@ -2405,6 +2442,7 @@ namespace WindBot.Game
                 main.ActivableCards.Add(card);
                 main.ActivableDescs.Add(desc);
             }
+            _futile.Clear();
 
             main.CanBattlePhase = packet.ReadByte() != 0;
             main.CanEndPhase = packet.ReadByte() != 0;
