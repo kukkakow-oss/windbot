@@ -424,8 +424,8 @@ namespace WindBot.Game
         /// <summary>
         /// Bot Theater: we've activated a card or effect; its line (Dialogs). kind: what the game
         /// says it is (HINT_BOT_CHAIN: 1 a card's activation, 2 from the hand, 4 a Quick Effect);
-        /// location: where the card is; answersOpponent: it's chained to an opponent's card or
-        /// effect.
+        /// location: where the card is; answersOpponent: it's in response to an opponent's
+        /// activation, summon or attack.
         /// </summary>
         public void OnOwnActivation(ClientCard card, int kind, CardLocation location, bool answersOpponent)
         {

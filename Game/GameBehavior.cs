@@ -1773,12 +1773,18 @@ namespace WindBot.Game
         // (the game's HINT_BOT_FUTILE). We never activate those.
         private readonly HashSet<int> _futile = new HashSet<int>();
 
-        // Bot Theater: whether a chain link we add now answers an opponent: it's chained to a link
-        // of theirs (starting a chain never counts, even just after their summon or attack).
-        // othersTiming: the game's timing hint for the other players (no longer needed).
+        // Bot Theater: whether a chain link we add now answers an opponent: the link before it is
+        // theirs, or with no chain the moment is just after their summon or their attack
+        // (othersTiming: the game's timing hint for the other players).
         private bool AnswersOpponent(int othersTiming)
         {
-            return _duel.CurrentChain.Count > 0 && _duel.LastChainPlayer == 1;
+            if (_duel.CurrentChain.Count > 0)
+                return _duel.LastChainPlayer == 1;
+            const int summonTimings = 0x40 | 0x80 | 0x100;     // TIMING_SUMMON, TIMING_SPSUMMON, TIMING_FLIPSUMMON
+            const int attackTiming = 0x1000;                    // TIMING_ATTACK
+            if (_duel.LastSummonPlayer == 1 && (othersTiming & summonTimings) != 0)
+                return true;
+            return _duel.Player == 1 && (othersTiming & attackTiming) != 0;
         }
 
         private void OnChainSolving(BinaryReader packet)

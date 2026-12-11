@@ -443,11 +443,11 @@ namespace WindBot.Game.AI
         //   sentence case (only the first letter a capital).
         private static readonly string[] DefaultEquipSpell = { "Take {1}, {0}!" };
         // spelltrap: a Normal or Continuous Spell from the hand, a Quick-Play Spell or a Normal or
-        //   Continuous Trap that isn't chained to an opponent's card or effect (including one
-        //   starting a chain), or a Pendulum Scale. {0}: its name in sentence case.
+        //   Continuous Trap that isn't answering an opponent, or a Pendulum Scale. {0}: its name in
+        //   sentence case.
         private static readonly string[] DefaultSpellTrap = { "{0}!" };
-        // response: a Quick-Play Spell or a Normal or Continuous Trap chained to an opponent's card
-        //   or effect (not one starting a chain). {0}: its name in sentence case.
+        // response: a Quick-Play Spell or a Normal or Continuous Trap answering an opponent's
+        //   activation, summon or attack. {0}: its name in sentence case.
         private static readonly string[] DefaultResponse = { "Not so fast!  {0}!", "Too slow!  {0}!" };
         // countertrap: a Counter Trap. {0}: its name in lower case; {1}: in sentence case.
         private static readonly string[] DefaultCounterTrap =
