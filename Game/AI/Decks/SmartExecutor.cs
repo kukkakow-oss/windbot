@@ -132,6 +132,11 @@ namespace WindBot.Game.AI.Decks
             public bool Debuff;            // lowers ATK, stops attacks, takes control...
             public bool SelfCost;          // Tributes, sends or banishes itself as a cost
             public int LpCost;
+            // An Equip Spell meant for an opponent's monster: it takes control of it, or (and
+            // nothing else it says helps the equipped monster) it weakens or stops the equipped
+            // monster. Everything else goes on our monsters (or a teammate's).
+            public bool EquipHarmful;
+            public bool EquipRevives;      // an Equip Spell that Special Summons the monster it equips
 
             public bool Harmful { get { return Removal || Debuff || MassOpponent; } }
             public bool Helpful { get { return Buff || SpecialSummon || Search || Draw; } }
@@ -153,6 +158,13 @@ namespace WindBot.Game.AI.Decks
         private static readonly Regex BuffRx = new Regex(@"gains? [^.;]{0,30}\b(atk|def)\b|(atk|def) (is )?increased", Rx);
         private static readonly Regex DebuffRx = new Regex(@"loses? (\d+|atk)|cannot attack|cannot declare an attack|face-down defense position|take control|gain control", Rx);
         private static readonly Regex SelfCostRx = new Regex(@"\b(tribute|send|banish) this card( from the field)?\b[^.;]*;", Rx);
+        // Equip Spells: whose monster they're for. Not the whole text (a helpful Equip Spell often
+        // also destroys or negates something), only what it does to the equipped monster.
+        private static readonly Regex EquipOpponentRx = new Regex(@"equip only to (a|an|1) (face-up )?(monster your opponent controls|opponent's monster)|equip (this card |it )?to (an|1) (face-up )?(opponent's monster|monster your opponent controls)|\b(take|gain)s? control\b", Rx);
+        private static readonly Regex EquipOwnRx = new Regex(@"equip only to (a|1) (face-up )?monster you control|(equip|equipped) (this card )?to a monster (you control|on your side)|monster on your side of the field", Rx);
+        private static readonly Regex EquipHarmRx = new Regex(@"equipped monster (loses|cannot (attack(?! directly)|declare|change)|has its effects negated|'s effects are negated|'s atk becomes 0)|monster equipped with this card (loses|cannot attack|decreases)|(decrease|reduce)s? the atk[^.;]{0,15} of (the|a) monster equipped|\bits atk (and def )?(becomes?|become) (0|100)\b|\bits effects are negated|\bnegate (its|the equipped monster's) effects", Rx);
+        private static readonly Regex EquipHelpRx = new Regex(@"equipped monster (gains|can attack|cannot be destroyed|is unaffected)|monster equipped with this card (gains|increases|can)|\bit gains [^.;]{0,20}\batk|\bincreases? (its|the) atk|can attack (your opponent )?directly|\byou can target [^.;]*your opponent controls", Rx);
+        private static readonly Regex EquipRevivalRx = new Regex(@"special summon (it|that monster|the selected monster|that target)\b[^.]*\bequip|equip it with this card", Rx);
 
         // How a removal effect gets rid of a card.
         private enum RemovalKind { Other, Destroy, Banish, ToHand, ToDeck, ToGrave }
@@ -282,6 +294,9 @@ namespace WindBot.Game.AI.Decks
             p.Buff = BuffRx.IsMatch(text);
             p.Debuff = DebuffRx.IsMatch(text);
             p.SelfCost = SelfCostRx.IsMatch(text);
+            p.EquipRevives = EquipRevivalRx.IsMatch(text);
+            p.EquipHarmful = !p.EquipRevives && (EquipOpponentRx.IsMatch(text)
+                || !EquipOwnRx.IsMatch(text) && EquipHarmRx.IsMatch(text) && !EquipHelpRx.IsMatch(text));
             return p;
         }
 
@@ -688,10 +703,10 @@ namespace WindBot.Game.AI.Decks
                     return false;   // keep the Field Spell we already have
             }
 
-            if (Is(Card, CardType.Equip) && (Card.Location == CardLocation.Hand || facedownSpellTrap))
+            if (Is(Card, CardType.Equip) && (Card.Location == CardLocation.Hand || facedownSpellTrap) && !p.EquipRevives)
             {
                 // Harmful equips go on the opponent's monsters, helpful ones on ours.
-                if (p.Debuff ? Enemy.GetFaceupMonsters().Count == 0 : Bot.GetFaceupMonsters().Count == 0)
+                if (p.EquipHarmful ? Enemy.GetFaceupMonsters().Count == 0 : Bot.GetFaceupMonsters().Count == 0)
                     return false;
             }
 
@@ -2099,6 +2114,22 @@ namespace WindBot.Game.AI.Decks
             return _lastActivated != null ? _lastActivated.Id : 0;
         }
 
+        // The monster(s) for an Equip Spell: for a harmful one, the opponent's most threatening;
+        // otherwise our (or a teammate's) most valuable, or if none is allowed, the opponent's
+        // least threatening.
+        private IList<ClientCard> PickEquipTarget(IList<ClientCard> cards, int min, int max, bool harmful)
+        {
+            int count = Math.Max(min, Math.Min(1, max));
+            IEnumerable<ClientCard> order;
+            if (harmful)
+                order = cards.Where(c => c.Controller == 1).OrderByDescending(c => Threat(c))
+                    .Concat(cards.Where(c => c.Controller != 1).OrderBy(c => Value(c)));
+            else
+                order = cards.Where(c => c.Controller != 1).OrderByDescending(c => Value(c))
+                    .Concat(cards.Where(c => c.Controller == 1).OrderBy(c => Threat(c)));
+            return order.Take(count).ToList();
+        }
+
         public override IList<ClientCard> OnSelectCard(IList<ClientCard> cards, int min, int max, int hint, bool cancelable)
         {
             IList<ClientCard> special = base.OnSelectCard(cards, min, max, hint, cancelable);
@@ -2115,6 +2146,17 @@ namespace WindBot.Game.AI.Decks
             RemovalPlan plan = _plan != null && SourceCardId() == _plan.SourceId ? _plan : null;
 
             Intent intent = IntentOfHint(hint);
+
+            // An Equip Spell picking the monster to equip: by what it does to that monster, not by
+            // the rest of its text.
+            NamedCard sourceData = NamedCard.Get(SourceCardId());
+            if (sourceData != null && (sourceData.Type & (int)CardType.Equip) != 0 && (sourceData.Type & (int)CardType.Spell) != 0
+                && intent == Intent.Unknown && cards.All(c => c.Location == CardLocation.MonsterZone))
+            {
+                if (plan != null)
+                    _plan = null;
+                return PickEquipTarget(cards, min, max, GetProfile(sourceData.Id).EquipHarmful);
+            }
             if (intent == Intent.Unknown && plan != null)
                 intent = Intent.Harm;   // e.g. a plain "select the target" for our removal
             if (intent == Intent.Unknown)
