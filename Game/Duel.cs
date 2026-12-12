@@ -20,6 +20,11 @@ namespace WindBot.Game
         // opponents together, rebuilt from their sides (see RefreshEnemyView), so "the opponent"
         // (player 1) means any opponent. In two-player duels Sides is Fields.
         public bool IsFourPlayer { get; private set; }
+        // Bot Theater, three-a-side (six players, two teams of three on one two-player field; the
+        // game's THREE_A_SIDE.md): kept like four players (IsFourPlayer is true too), with six seats:
+        // seats 0-2 one team's right, centre and left players, 3-5 the other team's.
+        public bool IsThreeASide { get; private set; }
+        public int SeatCount { get; private set; }
         public int Seat { get; private set; }
         public ClientField[] Sides { get; private set; }
         public bool[] SideOut { get; private set; }
@@ -49,8 +54,9 @@ namespace WindBot.Game
             Fields[0] = new ClientField();
             Fields[1] = new ClientField();
             Sides = Fields;
-            SideOut = new bool[4];
-            SideTeam = new int[] { 0, 1, 2, 3 };
+            SideOut = new bool[6];
+            SideTeam = new int[] { 0, 1, 2, 3, 4, 5 };
+            SeatCount = 2;
             LastChainPlayer = -1;
             LastChainLocation = 0;
             CurrentChain = new List<ClientCard>();
@@ -222,7 +228,7 @@ namespace WindBot.Game
             if (IsFourPlayer)
             {
                 int side = GetSide(player);
-                return side == 0 ? 0 : (side < 4 ? 1 : 2);
+                return side == 0 ? 0 : (side < SeatCount ? 1 : 2);
             }
             return IsFirst ? player : 1 - player;
         }
@@ -236,14 +242,14 @@ namespace WindBot.Game
         /// <summary>Four players: sets each side's team from each seat's.</summary>
         public void SetTeams(int[] seatTeam)
         {
-            for (int seat = 0; seat < 4; ++seat)
+            for (int seat = 0; seat < SeatCount && seat < seatTeam.Length; ++seat)
                 SideTeam[GetSide(seat)] = seatTeam[seat];
         }
 
         /// <summary>Four players: whether that side is the bot's teammate.</summary>
         public bool IsTeammate(int side)
         {
-            return IsFourPlayer && side > 0 && side < 4 && SideTeam[side] == SideTeam[0];
+            return IsFourPlayer && side > 0 && side < SeatCount && SideTeam[side] == SideTeam[0];
         }
 
         /// <summary>Whether that side is an opponent (four players: on another team).</summary>
@@ -251,7 +257,7 @@ namespace WindBot.Game
         {
             if (!IsFourPlayer)
                 return side == 1;
-            return side > 0 && side < 4 && SideTeam[side] != SideTeam[0];
+            return side > 0 && side < SeatCount && SideTeam[side] != SideTeam[0];
         }
 
         /// <summary>
@@ -263,9 +269,9 @@ namespace WindBot.Game
         {
             if (!IsFourPlayer)
                 return IsFirst ? player : 1 - player;
-            if (player < 0 || player > 3)
-                return 4;
-            return (player - Seat + 4) % 4;
+            if (player < 0 || player >= SeatCount)
+                return SeatCount;
+            return (player - Seat + SeatCount) % SeatCount;
         }
 
         /// <summary>
@@ -279,7 +285,7 @@ namespace WindBot.Game
                 return side;
             if (side == 0 || IsTeammate(side))
                 return 0;
-            return (side > 0 && side < 4) ? 1 : 2;
+            return (side > 0 && side < SeatCount) ? 1 : 2;
         }
 
         /// <summary>The protocol player number (seat) of a side.</summary>
@@ -287,12 +293,14 @@ namespace WindBot.Game
         {
             if (!IsFourPlayer)
                 return IsFirst ? side : 1 - side;
-            return (side + Seat) % 4;
+            return (side + Seat) % SeatCount;
         }
 
         public void SetupTwoPlayer()
         {
             IsFourPlayer = false;
+            IsThreeASide = false;
+            SeatCount = 2;
             IsSpeedSquare = false;
             Seat = 0;
             Sides = Fields;
@@ -300,20 +308,55 @@ namespace WindBot.Game
                 SideOut[i] = false;
         }
 
-        /// <summary>Four players: the bot sits in seat (0-3); seat 0 goes first.</summary>
-        public void SetupFourPlayer(int seat)
+        /// <summary>Four players: the bot sits in seat (0-3); seat 0 goes first. Three-a-side
+        /// (seats = 6): seats 0-5, the teams seats 0-2 and 3-5.</summary>
+        public void SetupFourPlayer(int seat, int seats = 4)
         {
             IsFourPlayer = true;
+            IsThreeASide = seats == 6;
+            SeatCount = IsThreeASide ? 6 : 4;
             Seat = seat;
-            IsFirst = seat == 0;
-            Sides = new ClientField[4];
+            IsFirst = IsThreeASide ? seat < 3 : seat == 0;
+            Sides = new ClientField[SeatCount];
             Sides[0] = Fields[0];
-            for (int i = 1; i < 4; ++i)
+            for (int i = 1; i < SeatCount; ++i)
                 Sides[i] = new ClientField();
             for (int i = 0; i < SideOut.Length; ++i)
                 SideOut[i] = false;
-            for (int i = 0; i < 4; ++i)
+            for (int i = 0; i < SideTeam.Length; ++i)
                 SideTeam[i] = i;
+        }
+
+        /// <summary>
+        /// Three-a-side: whether the player in that side has no monster in their three Monster
+        /// Zones, whoever's monsters they are (shared zones and the Extra Monster Zone they share
+        /// with the player across count), leaving out the given monsters; only then can they be
+        /// attacked directly.
+        /// </summary>
+        public bool ThreeZonesEmpty(int side, ICollection<ClientCard> gone)
+        {
+            if (!IsThreeASide || side < 0 || side >= SeatCount)
+                return false;
+            int seat = SeatOf(side), team = seat / 3 * 3, role = seat % 3;
+            int right = team, centre = team + 1, left = team + 2;
+            int otherRight = 3 - team, otherLeft = 5 - team;
+            int[,] cells;	// (seat, zone) pairs: each of the player's zones, under each name it has
+            if (role == 0)
+                cells = new int[,] { { right, 3 }, { centre, 3 }, { right, 4 }, { right, 6 }, { otherLeft, 5 } };
+            else if (role == 1)
+                cells = new int[,] { { centre, 1 }, { left, 1 }, { centre, 2 }, { centre, 3 }, { right, 3 } };
+            else
+                cells = new int[,] { { left, 0 }, { left, 1 }, { centre, 1 }, { left, 5 }, { otherRight, 6 } };
+            for (int i = 0; i < cells.GetLength(0); ++i)
+            {
+                ClientField field = Sides[GetSide(cells[i, 0])];
+                if (field.MonsterZone == null || cells[i, 1] >= field.MonsterZone.Length)
+                    continue;
+                ClientCard m = field.MonsterZone[cells[i, 1]];
+                if (m != null && (gone == null || !gone.Contains(m)))
+                    return false;
+            }
+            return true;
         }
 
         /// <summary>
@@ -324,7 +367,7 @@ namespace WindBot.Game
         {
             if (!IsFourPlayer || card == null)
                 return -1;
-            for (int side = 1; side < 4; ++side)
+            for (int side = 1; side < SeatCount; ++side)
             {
                 ClientCard[] zones = Sides[side].MonsterZone;
                 if (zones == null)
@@ -344,7 +387,7 @@ namespace WindBot.Game
         {
             if (IsFourPlayer)
             {
-                for (int side = 1; side < 4; ++side)
+                for (int side = 1; side < SeatCount; ++side)
                     if (!SideOut[side] && IsOpponent(side))
                         return side;
             }
@@ -360,7 +403,7 @@ namespace WindBot.Game
             if (!IsFourPlayer || Fields[1].Hand == null)
                 return;
             List<ClientField> opponents = new List<ClientField>();
-            for (int side = 1; side < 4; ++side)
+            for (int side = 1; side < SeatCount; ++side)
             {
                 if (!SideOut[side] && IsOpponent(side) && Sides[side].Hand != null)
                     opponents.Add(Sides[side]);

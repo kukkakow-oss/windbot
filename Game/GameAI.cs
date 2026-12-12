@@ -145,10 +145,18 @@ namespace WindBot.Game
         public bool OpenToDirectAttack(ClientCard ours, ICollection<ClientCard> gone)
         {
             int faced = FacedSide(ours);
-            for (int side = 1; side < 4; ++side)
+            for (int side = 1; side < Duel.SeatCount; ++side)
             {
                 if ((faced >= 0 && side != faced) || Duel.SideOut[side] || !Duel.IsOpponent(side))
                     continue;
+                if (Duel.IsThreeASide)
+                {
+                    // three-a-side: a player whose three Monster Zones are empty, whoever's monsters
+                    // would be in them
+                    if (Duel.ThreeZonesEmpty(side, gone))
+                        return true;
+                    continue;
+                }
                 ClientCard[] zones = Duel.Sides[side].MonsterZone;
                 bool empty = true;
                 if (zones != null)

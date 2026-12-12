@@ -221,6 +221,14 @@ namespace WindBot.Game.AI
 
         public ClientCard GetPZone(int player, int id)
         {
+            if (Duel.IsThreeASide && player == 0)
+            {
+                // Three-a-side: a team's Pendulum Zones are every member's: the left one is the
+                // team's left player's Spell & Trap Zone 0, the right one its right player's Zone 4.
+                int team = Duel.Seat / 3 * 3;
+                ClientField holder = Duel.Sides[Duel.GetSide(id == 0 ? team + 2 : team)];
+                return holder.SpellZone != null ? holder.SpellZone[id * 4] : null;
+            }
             if (Duel.IsSpeedSquare && player == 0)
             {
                 // Speed Square: our Pendulum Zones are corners we share, so a neighbour's Pendulum

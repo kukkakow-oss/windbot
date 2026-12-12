@@ -38,7 +38,8 @@ namespace WindBot.Game
         private int _fiveMember;
         private readonly int[] _fiveActive = new int[2];
         private readonly int[] _fivePos = new int[10];
-        private readonly int[] _seatLobby = { 0, 1, 2, 3 };    // four players: the lobby position of each seat's player
+        private readonly int[] _seatLobby = { 0, 1, 2, 3, 4, 5 };    // four players (three-a-side: six): the lobby position of each seat's player
+        private bool _isThree;  // Bot Theater: a three-a-side room (six players; kept like four players, see Duel.IsThreeASide)
         private bool _botDeckActive;
         // Bot Theater, tag duels: whether we take our team's first turn (we say an "endturn" line
         // at the end of each of our turns; our partner, who plays second, a "newturn" line at the
@@ -303,7 +304,8 @@ namespace WindBot.Game
             int mode = packet.ReadByte();
             int duel_rule = packet.ReadByte();
             _isTag = (mode == 2);
-            _isFour = (mode == 3);
+            _isThree = (mode == 5);
+            _isFour = (mode == 3) || _isThree;
             _isFive = (mode == 4);
             _ai.Duel.IsNewRule = (duel_rule >= 4);
             _ai.Duel.IsNewRule2020 = (duel_rule >= 5);
@@ -367,7 +369,7 @@ namespace WindBot.Game
             int change = packet.ReadByte();
             int pos = (change >> 4) & 0xF;
             int state = change & 0xF;
-            if (pos > 3 && !(_isFive && pos < _room.Names.Length))
+            if (pos > 3 && !((_isFive || (_isThree && pos < 6)) && pos < _room.Names.Length))
                 return;
             if (state < 8)
             {
@@ -453,7 +455,7 @@ namespace WindBot.Game
             string message = packet.ReadUnicode(256);
             if (_isFive && player <= 10 && player != 7)
                 Logger.DebugWriteLine((_room.Names[player] ?? "Player " + player) + " says: " + message);
-            else if (player < 4)
+            else if (player < 4 || (_isThree && player < 6))
             {
                 int namePosition = player;
                 if (_isFour && _duel.IsFourPlayer)
@@ -664,7 +666,8 @@ namespace WindBot.Game
         private void OnStartFour(BinaryReader packet, int type)
         {
             int seat = type & 0xF;
-            _duel.SetupFourPlayer(seat < 4 ? seat : 0);
+            int seats = _isThree ? 6 : 4;
+            _duel.SetupFourPlayer(seat < seats ? seat : 0, seats);
             _chatPlayerOrderSwapped = false;
             _duel.Turn = 0;
             _duel.LastChainLocation = 0;
@@ -676,33 +679,37 @@ namespace WindBot.Game
             _ai.Duel.IsNewRule = (duel_rule >= 4);
             _ai.Duel.IsNewRule2020 = (duel_rule >= 5);
             _duel.DeckReversed = false;
-            for (int s = 0; s < 4; ++s)
-                _seatLobby[s] = packet.ReadByte() & 3;
-            int[] lifePoints = new int[4];
-            for (int s = 0; s < 4; ++s)
+            for (int s = 0; s < seats; ++s)
+                _seatLobby[s] = packet.ReadByte() & (_isThree ? 7 : 3);
+            int[] lifePoints = new int[seats];
+            for (int s = 0; s < seats; ++s)
                 lifePoints[s] = packet.ReadInt32();
-            int[] decks = new int[4], extras = new int[4];
-            for (int s = 0; s < 4; ++s)
+            int[] decks = new int[seats], extras = new int[seats];
+            for (int s = 0; s < seats; ++s)
             {
                 decks[s] = packet.ReadInt16();
                 extras[s] = packet.ReadInt16();
             }
             // Team matches: each seat's team, then each seat's name-box colour (one byte each).
-            // Hosts before team matches sent neither: everyone for themselves.
-            int[] teams = new int[] { 0, 1, 2, 3 };
-            if (packet.BaseStream.Length - packet.BaseStream.Position >= 8)
+            // Hosts before team matches sent neither: everyone for themselves. (Three-a-side: the
+            // teams are seats 0-2 and 3-5.)
+            int[] teams = new int[] { 0, 1, 2, 3, 4, 5 };
+            if (packet.BaseStream.Length - packet.BaseStream.Position >= 2 * seats)
             {
-                for (int s = 0; s < 4; ++s)
+                for (int s = 0; s < seats; ++s)
                     teams[s] = packet.ReadByte();
-                for (int s = 0; s < 4; ++s)
+                for (int s = 0; s < seats; ++s)
                     packet.ReadByte();
             }
+            if (_isThree)
+                for (int s = 0; s < 6; ++s)
+                    teams[s] = s / 3;
             _duel.SetTeams(teams);
             // Then 1 for Speed Square (the 7x7 field, where attacks follow the attacker's zone).
             _duel.IsSpeedSquare = packet.BaseStream.Length - packet.BaseStream.Position >= 1 && (packet.ReadByte() & 1) != 0;
             if (_duel.IsSpeedSquare)
                 Logger.DebugWriteLine("Speed Square: attacks follow each monster's zone.");
-            for (int s = 0; s < 4; ++s)
+            for (int s = 0; s < seats; ++s)
             {
                 int side = GetSide(s);
                 _duel.Sides[side].Init(decks[s], extras[s], _duel.View(side));
@@ -736,9 +743,24 @@ namespace WindBot.Game
             _lastBotSummoned = null;
             _lastOutName = null;
             _victorySaid = false;
+            if (_isThree)
+            {
+                // Bot Theater, three-a-side: lines follow the tag rules. {3} is a teammate (the
+                // centre player's partner is the right player; the side players' the centre), and
+                // the opponent a line names is the player straight across.
+                int team = seat / 3 * 3;
+                _ai.SetPartnerName(SideName(GetSide(seat % 3 == 1 ? team : team + 1)));
+                _ai.SetChatNames(SideName(GetSide(5 - seat)), SideName(0));
+            }
 
-            Logger.DebugWriteLine("Free-for-all started in seat " + seat + ": " + _room.Names[_seatLobby[0]] + ", "
-                + _room.Names[_seatLobby[1]] + ", " + _room.Names[_seatLobby[2]] + ", " + _room.Names[_seatLobby[3]]);
+            if (_isThree)
+                Logger.DebugWriteLine("Three-a-side started in seat " + seat + " (" + (seat % 3 == 0 ? "right" : seat % 3 == 1 ? "centre" : "left")
+                    + " player of the team that plays " + (seat < 3 ? "first" : "second") + "): " + _room.Names[_seatLobby[0]] + ", "
+                    + _room.Names[_seatLobby[1]] + ", " + _room.Names[_seatLobby[2]] + " versus " + _room.Names[_seatLobby[3]] + ", "
+                    + _room.Names[_seatLobby[4]] + ", " + _room.Names[_seatLobby[5]]);
+            else
+                Logger.DebugWriteLine("Free-for-all started in seat " + seat + ": " + _room.Names[_seatLobby[0]] + ", "
+                    + _room.Names[_seatLobby[1]] + ", " + _room.Names[_seatLobby[2]] + ", " + _room.Names[_seatLobby[3]]);
             _ai.OnStart();
         }
 
@@ -747,12 +769,28 @@ namespace WindBot.Game
         {
             int side = GetSide(packet.ReadByte());
             int reason = packet.ReadByte();
-            if (side >= 0 && side < 4)
+            if (side >= 0 && side < _duel.SeatCount)
                 _duel.SideOut[side] = true;
             Logger.DebugWriteLine("Player out: side " + side + " (seat " + _duel.SeatOf(side) + "), reason " + reason);
             // Our line comes now, while the host pauses after a knock-out: when we're the one
             // knocked out, or when that leaves only us and our teammates (the duel is won: every
             // one of us still in says a victory line).
+            if (_isThree)
+            {
+                // Three-a-side: a side player knocked out while the duel goes on says the
+                // knocked-out line; a team that loses its centre player has lost, and the end of the
+                // duel follows the tag rules (two speakers: see OnWin).
+                if (side == 0 && _duel.Seat % 3 != 1 && reason != 3 && !_duel.SideOut[GetSide(_duel.Seat / 3 * 3 + 1)])
+                {
+                    int bySide = _lastDirectAttackerSide > 0 ? _lastDirectAttackerSide : (_duel.IsOpponent(_turnSide) ? _turnSide : -1);
+                    _ai.SayKnockedOut(_lastDirectAttackerOnBot, SideName(0), SideName(bySide));
+                }
+                else if (_duel.IsOpponent(side))
+                    _lastOutName = SideName(side);
+                if (side == 0 && _duel.Seat % 3 != 1)
+                    _ai.SetPartnerName(SideName(GetSide(_duel.Seat / 3 * 3 + 1)));
+                return;
+            }
             if (side == 0)
             {
                 // by whoever attacked us directly; else (battle damage, a card effect) the
@@ -772,7 +810,7 @@ namespace WindBot.Game
         // Four players: every opponent knocked out (our team has won).
         private bool AllOpponentsOut()
         {
-            for (int side = 1; side < 4; ++side)
+            for (int side = 1; side < _duel.SeatCount; ++side)
                 if (_duel.IsOpponent(side) && !_duel.SideOut[side])
                     return false;
             return true;
@@ -798,11 +836,15 @@ namespace WindBot.Game
             {
                 // the winner's whole team wins (the message names its first player left)
                 int side = GetSide(winner);
-                result = side >= 4 ? 2 : (side == 0 || _duel.IsTeammate(side)) ? 0 : 1;
+                result = side >= _duel.SeatCount ? 2 : (side == 0 || _duel.IsTeammate(side)) ? 0 : 1;
             }
 
             string otherName;
-            if (_isFour)
+            if (_isThree)
+            {
+                otherName = "the other team";
+            }
+            else if (_isFour)
             {
                 otherName = "three opponents";
             }
@@ -820,7 +862,22 @@ namespace WindBot.Game
             {
                 otherName = _room.Position == 0 ? _room.Names[1] : _room.Names[0];
             }
-            if (_isFour && result == 0 && !_victorySaid && !_duel.SideOut[0])
+            if (_isThree)
+            {
+                // Three-a-side, as tag duels: one speaker a team, the player whose turn it is and the
+                // player straight across from them: the winner says a victory line, the loser the
+                // knocked-out line, each naming the other.
+                int turnSeat = _turnSide >= 0 ? _duel.SeatOf(_turnSide) : 0;
+                if (result != 2 && (_turnSide == 0 || _duel.Seat == 5 - turnSeat))
+                {
+                    string across = SideName(GetSide(5 - _duel.Seat));
+                    if (result == 0)
+                        _ai.SayVictory(VictoryMonsterName(), across);
+                    else
+                        _ai.SayKnockedOut(_lastDirectAttackerOnBot, SideName(0), across);
+                }
+            }
+            else if (_isFour && result == 0 && !_victorySaid && !_duel.SideOut[0])
             {
                 // won without every opponent knocked out (a card that wins the duel)
                 _victorySaid = true;
@@ -1011,6 +1068,8 @@ namespace WindBot.Game
         // the player now playing on our side (in tag duels, us or our teammate).
         private void UpdateChatNames()
         {
+            if (_isThree)
+                return;	// three-a-side: set at the start (OnStartFour)
             if (_isFive)
             {
                 _chatOpponent = FiveName(1, _fiveActive[1]);
@@ -1143,7 +1202,7 @@ namespace WindBot.Game
         // Four players: the side whose monster zones hold this card (-1 if none).
         private int SideOfMonster(ClientCard card)
         {
-            for (int side = 1; side < 4; ++side)
+            for (int side = 1; side < _duel.SeatCount; ++side)
                 if (_duel.Sides[side].MonsterZone.Contains(card))
                     return side;
             return -1;
@@ -1155,11 +1214,12 @@ namespace WindBot.Game
         {
             int best = -1;
             bool bestOpen = false;
-            for (int side = 1; side < 4; ++side)
+            for (int side = 1; side < _duel.SeatCount; ++side)
             {
                 if (_duel.SideOut[side] || !_duel.IsOpponent(side) || _duel.Sides[side].Hand == null)
                     continue;
-                bool open = _duel.Sides[side].GetMonsterCount() == 0;
+                // (three-a-side: open only with no monster in any of their three Monster Zones)
+                bool open = _duel.IsThreeASide ? _duel.ThreeZonesEmpty(side, null) : _duel.Sides[side].GetMonsterCount() == 0;
                 if (best < 0 || (open && !bestOpen)
                     || (open == bestOpen && _duel.Sides[side].LifePoints < _duel.Sides[best].LifePoints))
                 {
@@ -1173,7 +1233,7 @@ namespace WindBot.Game
         // Four players: the name of the player on that side.
         private string SideName(int side)
         {
-            if (side < 0 || side >= 4)
+            if (side < 0 || side >= _duel.SeatCount)
                 return null;
             return _room.Names[_seatLobby[_duel.SeatOf(side)]];
         }
@@ -1374,13 +1434,31 @@ namespace WindBot.Game
 
         private bool NewTurnLineDue()
         {
+            if (_isThree)
+                return _duel.Turn > 1 && _duel.IsTeammate(NeighbourTurnSide(-1));	// tag rules: taking over from a teammate
             if (_isTag)
                 return _tagOrder == 1 ? _duel.Turn % 2 == 1 && _duel.Turn > 1 : _tagOrder == 2 && !_tagFirstMember;
             return _duel.Turn > 1;
         }
 
+        // Three-a-side: the side of the player who played before us (step -1) or plays after us (+1),
+        // counting only players still in the duel.
+        private int NeighbourTurnSide(int step)
+        {
+            int n = _duel.SeatCount;
+            for (int k = 1; k < n; ++k)
+            {
+                int side = ((step * k) % n + n) % n;
+                if (!_duel.SideOut[side])
+                    return side;
+            }
+            return 0;
+        }
+
         private bool EndTurnLineDue()
         {
+            if (_isThree)
+                return _duel.IsTeammate(NeighbourTurnSide(1));	// tag rules: handing over to a teammate
             if (_isTag)
                 return _tagOrder == 1 ? _duel.Turn % 2 == 0 : _tagOrder == 2 && _tagFirstMember;
             return true;
@@ -1410,9 +1488,9 @@ namespace WindBot.Game
             if (_duel.IsFourPlayer)
             {
                 // the next player round the table still in the duel
-                for (int k = 1; k < 4; ++k)
+                for (int k = 1; k < _duel.SeatCount; ++k)
                 {
-                    int side = (_turnSide + k) % 4;
+                    int side = (_turnSide + k) % _duel.SeatCount;
                     if (!_duel.SideOut[side])
                         return SideName(side);
                 }
@@ -1640,9 +1718,9 @@ namespace WindBot.Game
                 // Four players: the side attacked is the one named in the message (for a direct
                 // attack, the player attacked). The AI's view: the bot's monster against an
                 // opponent's, or for a battle between two opponents, the attacker as the opponent's.
-                if (ca >= 0 && ca < 4)
+                if (ca >= 0 && ca < _duel.SeatCount)
                     _duel.Sides[ca].BattlingMonster = attackcard;
-                if (cd >= 0 && cd < 4)
+                if (cd >= 0 && cd < _duel.SeatCount)
                 {
                     _duel.Sides[cd].BattlingMonster = defendcard;
                     _duel.Sides[cd].UnderAttack = true;
@@ -2475,30 +2553,42 @@ namespace WindBot.Game
         // Bot Theater, four players: the engine asks which opponent a direct attack is aimed at
         // (system strings 1690-1693, "Attack Player N directly") or which opponent an effect is
         // aimed at (1694-1697, "Player N is the opponent for this effect"); N is the seat.
+        // Three-a-side (six seats): 1700-1705 and 1706-1711.
         private static bool IsOpponentChoice(int option)
         {
-            return option >= 1690 && option <= 1697;
+            return (option >= 1690 && option <= 1697) || (option >= 1700 && option <= 1711);
+        }
+
+        private static bool IsDirectAttackChoice(int option)
+        {
+            return (option >= 1690 && option <= 1693) || (option >= 1700 && option <= 1705);
+        }
+
+        // The side of the seat an opponent choice names.
+        private int OptionSide(int option)
+        {
+            return option >= 1700 ? GetSide((option - 1700) % 6) : GetSide((option - 1690) % 4);
         }
 
         // Direct attacks and damage go to the opponent with the least LP, to knock them out;
         // anything else (destroying, banishing...) to the opponent with the most on their field.
         private int ChooseOpponent(IList<int> options)
         {
-            if (options[0] < 1694 && _plannedDirectSide > 0)
+            if (IsDirectAttackChoice(options[0]) && _plannedDirectSide > 0)
             {
                 // a direct attack: the opponent we chose (and named) when we decided to attack
                 int planned = _plannedDirectSide;
                 _plannedDirectSide = -1;
                 for (int i = 0; i < options.Count; ++i)
-                    if (GetSide((options[i] - 1690) % 4) == planned)
+                    if (OptionSide(options[i]) == planned)
                         return i;
             }
-            bool damage = options[0] < 1694 || IsDamageCard(_lastActivatedCard);
+            bool damage = IsDirectAttackChoice(options[0]) || IsDamageCard(_lastActivatedCard);
             int best = 0;
             long bestScore = long.MinValue;
             for (int i = 0; i < options.Count; ++i)
             {
-                ClientField field = _duel.Sides[GetSide((options[i] - 1690) % 4)];
+                ClientField field = _duel.Sides[OptionSide(options[i])];
                 long lowLp = -(long)field.LifePoints;
                 long score = damage ? lowLp : FieldStrength(field) * 100000L + lowLp;
                 if (score > bestScore)
@@ -3103,7 +3193,7 @@ namespace WindBot.Game
             int player = _duel.View(side);
             int hintType = packet.ReadByte();
             int description = packet.ReadInt32();
-            if (_duel.IsFourPlayer && side > 0 && side < 4)
+            if (_duel.IsFourPlayer && side > 0 && side < _duel.SeatCount)
             {
                 // Four players: the combined opponent is rebuilt from each opponent's own hints.
                 if (hintType == (int)PlayerHintType.DescAdd)
