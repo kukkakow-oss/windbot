@@ -779,15 +779,17 @@ namespace WindBot.Game
             // one of us still in says a victory line).
             if (_isThree)
             {
-                // Three-a-side: every player knocked out says the knocked-out line ("ondirectattack"),
-                // the centre player's teammates too when the team goes out with them (reason 3: {0},
-                // what attacked us directly, is then left out). The host pauses after each knock-out,
-                // so the lines of a team going out come one after another.
-                if (side == 0 && !_knockedOutSaid)
+                // Three-a-side: a side player knocked out while their centre player is still in says
+                // the knocked-out line ("ondirectattack"). When the centre player is knocked out the
+                // team has lost: the centre player says it, and the teammates who go out with them
+                // (reason 3) say nothing.
+                bool centre = _duel.Seat % 3 == 1;
+                if (side == 0 && !_knockedOutSaid && reason != 3
+                    && (centre || !_duel.SideOut[GetSide(_duel.Seat / 3 * 3 + 1)]))
                 {
                     _knockedOutSaid = true;
                     int bySide = _lastDirectAttackerSide > 0 ? _lastDirectAttackerSide : (_duel.IsOpponent(_turnSide) ? _turnSide : -1);
-                    _ai.SayKnockedOut(reason == 3 ? null : _lastDirectAttackerOnBot, SideName(0), SideName(bySide));
+                    _ai.SayKnockedOut(_lastDirectAttackerOnBot, SideName(0), SideName(bySide));
                 }
                 else if (_duel.IsOpponent(side))
                     _lastOutName = SideName(side);
@@ -868,13 +870,13 @@ namespace WindBot.Game
             }
             if (_isThree)
             {
-                // Three-a-side: the losers have each said the knocked-out line as they went out
-                // (OnPlayerOut); one still in (a duel won some other way) says it now. One winner says
+                // Three-a-side: the losing centre player has said the knocked-out line as they went
+                // out (OnPlayerOut), or says it now if the duel was won some other way. One winner says
                 // a victory line, naming the player across from them: the player whose turn it is if
                 // they're on the winning team, else the winner across from them, else (out already)
                 // the winning team's centre player.
                 string across = SideName(GetSide(5 - _duel.Seat));
-                if (result == 1 && !_knockedOutSaid)
+                if (result == 1 && _duel.Seat % 3 == 1 && !_knockedOutSaid)
                 {
                     _knockedOutSaid = true;
                     _ai.SayKnockedOut(_lastDirectAttackerOnBot, SideName(0), across);
