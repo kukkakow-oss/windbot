@@ -67,6 +67,7 @@ namespace WindBot.Game
         private int _plannedDirectSide = -1;      // four players: the opponent we've decided to attack directly
         private string _lastBotSummoned;          // four players: our last monster summoned (for the victory line)
         private bool _victorySaid;
+        private bool _knockedOutSaid;   // three-a-side: we've said our knocked-out line
         private GameMessage _lastMessage;
 
         // Bot Theater: optional pause before each visible decision, so the duel is
@@ -130,7 +131,7 @@ namespace WindBot.Game
 
         private void PauseBeforeAction()
         {
-            if (_delayMax <= 0)
+            if (_delayMax <= 0 || _isThree)    // (three-a-side: no pause, six players' turns take long enough)
                 return;
             int ms;
             lock (_delayRandom)
@@ -743,6 +744,7 @@ namespace WindBot.Game
             _lastBotSummoned = null;
             _lastOutName = null;
             _victorySaid = false;
+            _knockedOutSaid = false;
             if (_isThree)
             {
                 // Bot Theater, three-a-side: lines follow the tag rules. {3} is a teammate (the
@@ -777,13 +779,15 @@ namespace WindBot.Game
             // one of us still in says a victory line).
             if (_isThree)
             {
-                // Three-a-side: a side player knocked out while the duel goes on says the
-                // knocked-out line; a team that loses its centre player has lost, and the end of the
-                // duel follows the tag rules (two speakers: see OnWin).
-                if (side == 0 && _duel.Seat % 3 != 1 && reason != 3 && !_duel.SideOut[GetSide(_duel.Seat / 3 * 3 + 1)])
+                // Three-a-side: every player knocked out says the knocked-out line ("ondirectattack"),
+                // the centre player's teammates too when the team goes out with them (reason 3: {0},
+                // what attacked us directly, is then left out). The host pauses after each knock-out,
+                // so the lines of a team going out come one after another.
+                if (side == 0 && !_knockedOutSaid)
                 {
+                    _knockedOutSaid = true;
                     int bySide = _lastDirectAttackerSide > 0 ? _lastDirectAttackerSide : (_duel.IsOpponent(_turnSide) ? _turnSide : -1);
-                    _ai.SayKnockedOut(_lastDirectAttackerOnBot, SideName(0), SideName(bySide));
+                    _ai.SayKnockedOut(reason == 3 ? null : _lastDirectAttackerOnBot, SideName(0), SideName(bySide));
                 }
                 else if (_duel.IsOpponent(side))
                     _lastOutName = SideName(side);
@@ -864,17 +868,28 @@ namespace WindBot.Game
             }
             if (_isThree)
             {
-                // Three-a-side, as tag duels: one speaker a team, the player whose turn it is and the
-                // player straight across from them: the winner says a victory line, the loser the
-                // knocked-out line, each naming the other.
-                int turnSeat = _turnSide >= 0 ? _duel.SeatOf(_turnSide) : 0;
-                if (result != 2 && (_turnSide == 0 || _duel.Seat == 5 - turnSeat))
+                // Three-a-side: the losers have each said the knocked-out line as they went out
+                // (OnPlayerOut); one still in (a duel won some other way) says it now. One winner says
+                // a victory line, naming the player across from them: the player whose turn it is if
+                // they're on the winning team, else the winner across from them, else (out already)
+                // the winning team's centre player.
+                string across = SideName(GetSide(5 - _duel.Seat));
+                if (result == 1 && !_knockedOutSaid)
                 {
-                    string across = SideName(GetSide(5 - _duel.Seat));
-                    if (result == 0)
+                    _knockedOutSaid = true;
+                    _ai.SayKnockedOut(_lastDirectAttackerOnBot, SideName(0), across);
+                }
+                else if (result == 0)
+                {
+                    int turnSeat = _turnSide >= 0 ? _duel.SeatOf(_turnSide) : _duel.Seat;
+                    int team = _duel.Seat / 3;
+                    int speaker = team * 3 + 1;
+                    if (turnSeat / 3 == team && !_duel.SideOut[GetSide(turnSeat)])
+                        speaker = turnSeat;
+                    else if ((5 - turnSeat) / 3 == team && !_duel.SideOut[GetSide(5 - turnSeat)])
+                        speaker = 5 - turnSeat;
+                    if (_duel.Seat == speaker)
                         _ai.SayVictory(VictoryMonsterName(), across);
-                    else
-                        _ai.SayKnockedOut(_lastDirectAttackerOnBot, SideName(0), across);
                 }
             }
             else if (_isFour && result == 0 && !_victorySaid && !_duel.SideOut[0])
