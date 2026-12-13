@@ -131,11 +131,13 @@ namespace WindBot.Game
 
         private void PauseBeforeAction()
         {
-            if (_delayMax <= 0 || _isThree)    // (three-a-side: no pause, six players' turns take long enough)
+            if (_delayMax <= 0)
                 return;
             int ms;
             lock (_delayRandom)
                 ms = _delayRandom.Next(_delayMin, _delayMax + 1);
+            if (_isThree)
+                ms /= 2;    // three-a-side: half the pause, six players' turns take long enough
             if (ms > 0)
                 Thread.Sleep(ms);
         }
