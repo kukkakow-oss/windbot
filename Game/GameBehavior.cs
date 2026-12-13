@@ -345,8 +345,9 @@ namespace WindBot.Game
         {
             int type = packet.ReadByte();
             int pos = type & 0xF;
-            // five-a-side rooms: ten places, lobby positions 0-6 and 8-10 (7 is a spectator)
-            if (pos < 0 || pos > (_isFive ? 10 : 3) || (_isFive && pos == 7))
+            // five-a-side rooms: ten places, lobby positions 0-6 and 8-10 (7 is a spectator);
+            // three-a-side rooms: six places, 0-5
+            if (pos < 0 || pos > (_isFive ? 10 : _isThree ? 5 : 3) || (_isFive && pos == 7))
             {
                 Connection.Close();
                 return;
