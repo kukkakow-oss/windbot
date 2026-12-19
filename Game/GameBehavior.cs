@@ -550,6 +550,10 @@ namespace WindBot.Game
             {
                 _effectStats[data & 0xffff] = (data >> 16) & 0xf;
             }
+            if (type == 23) // Bot Theater: HINT_BOT_EQUIP, which card our activation that equips will equip
+            {
+                _ai.OnEquipHint(data);
+            }
             if (type == 11) // HINT_ZONE
             {
                 Logger.DebugWriteLine("HINT_ZONE received: player=" + player + ", zone=" + data);
@@ -1866,7 +1870,7 @@ namespace WindBot.Game
 
         private void OnChained(BinaryReader packet)
         {
-            _ai.OnActivationMade();
+            _ai.OnActivationMade(_duel.CurrentChain.Count);
         }
 
         // Bot Theater: what kind of activation our next chain link is (the game's HINT_BOT_CHAIN,
@@ -3085,6 +3089,7 @@ namespace WindBot.Game
             ClientCard targetCard = _duel.GetCard(targetCardControler, (CardLocation)targetCardLocation, targetCardSequence);
             if (equipCard == null || targetCard == null) return;
             equipCard.SetEquipTarget(targetCard);
+            _ai.OnEquipped(equipCard, targetCard, _duel.SolvingChainIndex);   // Bot Theater: equip lines
         }
 
         private void OnUnEquip(BinaryReader packet)

@@ -425,9 +425,46 @@ namespace WindBot.Game
         // Bot Theater: the monster whose attack line we said when we chose the attack.
         private string _attackLineName;
 
-        // Bot Theater: the Equip Spell we've just activated from the hand, waiting to learn the
-        // monster it targets for its line.
-        private string _equipLineName;
+        // Bot Theater: equip lines (Dialogs "equipspell"). Any Spell or Trap effect of ours that
+        // equips says one instead of its usual line, and a monster effect does only when it equips
+        // that monster itself to another monster (otherwise it says its monster-effect line). An
+        // effect that equips the card itself (an Equip Spell, a Trap or Union equipping itself...)
+        // to the monster it targets speaks once the activation is made ({0}: that monster; {1}:
+        // the card). Others speak when the card is equipped as the effect resolves ({0}: the
+        // monster equipped; {1}: the card equipped to it), monster effects only if it's the
+        // monster itself. Which card an effect equips: what its script says (HINT_BOT_EQUIP),
+        // or when that's unclear, whether the card's text says "equip this card/monster".
+        // The activation waiting for its line: the card, whether it's a monster effect (and a
+        // Quick Effect, for its monster-effect line), the first monster it targets, and what
+        // the game said it equips (-1: nothing yet).
+        private ClientCard _equipCard;
+        private bool _equipMonster, _equipQuick;
+        private int _equipKind;                 // (for its usual line, if it doesn't equip after all)
+        private CardLocation _equipLocation;
+        private bool _equipAnswers;
+        private ClientCard _equipTarget;
+        private int _equipWhich = -1;
+        // Effects of ours waiting to equip as they resolve: chain link number -> the card whose
+        // effect it is, and whether it's a monster's (then only its own equipping counts).
+        private readonly Dictionary<int, KeyValuePair<ClientCard, bool>> _equipAtResolution = new Dictionary<int, KeyValuePair<ClientCard, bool>>();
+        private const int EquipSelf = 1, EquipOther = 2, EquipNone = 3;    // HINT_BOT_EQUIP
+
+        private static bool SaysEquipThisCard(ClientCard card)
+        {
+            string text = card.Data != null ? card.Data.Description : null;
+            return text != null && (text.IndexOf("equip this card", System.StringComparison.OrdinalIgnoreCase) >= 0
+                || text.IndexOf("equip this monster", System.StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+
+        // Whether the effect equips the card itself (rather than another card to something).
+        private static bool EquipsItself(ClientCard card, int which)
+        {
+            if (which == EquipSelf)
+                return true;
+            if (which == EquipOther)
+                return false;
+            return SaysEquipThisCard(card);
+        }
 
         /// <summary>
         /// Bot Theater: we've activated a card or effect; its line (Dialogs). kind: what the game
@@ -437,9 +474,34 @@ namespace WindBot.Game
         /// </summary>
         public void OnOwnActivation(ClientCard card, int kind, CardLocation location, bool answersOpponent)
         {
-            _equipLineName = null;
+            _equipCard = null;
+            _equipTarget = null;
+            _equipWhich = -1;
             if (card == null || card.Data == null || string.IsNullOrEmpty(card.Name))
                 return;
+            bool activation = (kind & 0x1) != 0;
+            bool quick = (kind & 0x4) != 0;
+            bool equips = (kind & 0x8) != 0;    // the effect equips (8: newer games only)
+            bool monster = IsType(card, CardType.Monster);
+            if (monster ? !activation && location != CardLocation.SpellZone && equips
+                : equips || activation && IsType(card, CardType.Equip))
+            {
+                // its line once we know what it equips (OnActivationMade): for a monster (not a
+                // Pendulum effect, nor a monster that's become a Spell) whether it's itself
+                _equipCard = card;
+                _equipMonster = monster;
+                _equipQuick = quick;
+                _equipKind = kind;
+                _equipLocation = location;
+                _equipAnswers = answersOpponent;
+                return;
+            }
+            SayActivationLine(card, kind, location, answersOpponent);
+        }
+
+        // The line of an activation that doesn't equip (see OnOwnActivation).
+        private void SayActivationLine(ClientCard card, int kind, CardLocation location, bool answersOpponent)
+        {
             bool activation = (kind & 0x1) != 0;
             bool fromHand = (kind & 0x2) != 0;
             bool quick = (kind & 0x4) != 0;
@@ -455,11 +517,6 @@ namespace WindBot.Game
                 return;     // an effect of a Spell or Trap already face-up
             if (IsType(card, CardType.Field))
                 _dialogs.SendFieldSpellLine(card.Name);
-            else if (IsType(card, CardType.Equip))
-            {
-                if (fromHand)
-                    _equipLineName = card.Name;
-            }
             else if (IsType(card, CardType.Counter))
                 _dialogs.SendCounterTrapLine(card.Name);
             else if (IsType(card, CardType.QuickPlay) || IsType(card, CardType.Trap))
@@ -477,25 +534,70 @@ namespace WindBot.Game
         }
 
         /// <summary>
-        /// Bot Theater: the targets of the activation we've just made (an Equip Spell's line names
-        /// the monster it targets).
+        /// Bot Theater: the targets of the activation we've just made (an equip line may name the
+        /// monster it targets).
         /// </summary>
         public void OnActivationTargets(IList<ClientCard> targets)
         {
-            if (_equipLineName == null)
+            if (_equipCard == null || _equipTarget != null)
                 return;
-            ClientCard target = targets.FirstOrDefault(card => card != null && !string.IsNullOrEmpty(card.Name));
-            if (target != null)
-                _dialogs.SendEquipSpellLine(_equipLineName, target.Name);
-            _equipLineName = null;
+            _equipTarget = targets.FirstOrDefault(card => card != null && !string.IsNullOrEmpty(card.Name)
+                && card.Location == CardLocation.MonsterZone && card.IsFaceup());
         }
 
         /// <summary>
-        /// Bot Theater: the activation is made (its costs paid and targets chosen).
+        /// Bot Theater: what the game says our activation that equips will equip (HINT_BOT_EQUIP:
+        /// 1 the card itself, 2 another card, 0 it doesn't say). Comes just before it's made.
         /// </summary>
-        public void OnActivationMade()
+        public void OnEquipHint(int which)
         {
-            _equipLineName = null;
+            if (_equipCard != null)
+                _equipWhich = which;
+        }
+
+        /// <summary>
+        /// Bot Theater: the activation is made (its costs paid and targets chosen); chainIndex: its
+        /// chain link number. An activation of ours that equips says its line now or waits for
+        /// the resolution (see _equipCard).
+        /// </summary>
+        public void OnActivationMade(int chainIndex)
+        {
+            ClientCard card = _equipCard;
+            _equipCard = null;
+            if (card == null)
+                return;
+            if (_equipWhich == EquipNone)
+            {
+                // its script chose an effect that doesn't equip after all (one of several)
+                SayActivationLine(card, _equipKind & ~0x8, _equipLocation, _equipAnswers);
+                _equipTarget = null;
+                return;
+            }
+            bool itself = EquipsItself(card, _equipWhich);
+            if (_equipMonster && !itself)
+                _dialogs.SendMonsterEffectLine(card.Name, _equipQuick);
+            else if (itself && _equipTarget != null)
+                _dialogs.SendEquipSpellLine(card.Name, _equipTarget.Name);
+            else if (chainIndex > 0)
+                _equipAtResolution[chainIndex] = new KeyValuePair<ClientCard, bool>(card, _equipMonster);
+            _equipTarget = null;
+        }
+
+        /// <summary>
+        /// Bot Theater: a card has been equipped to a monster (as the chain link solvingIndex
+        /// resolves; 0 outside a chain). Our effect waiting for it says its equip line.
+        /// </summary>
+        public void OnEquipped(ClientCard equipCard, ClientCard target, int solvingIndex)
+        {
+            KeyValuePair<ClientCard, bool> wait;
+            if (solvingIndex <= 0 || !_equipAtResolution.TryGetValue(solvingIndex, out wait))
+                return;
+            if (wait.Value && equipCard != wait.Key)
+                return;     // a monster's effect: only the monster itself being equipped counts
+            if (equipCard == null || target == null || string.IsNullOrEmpty(equipCard.Name) || string.IsNullOrEmpty(target.Name))
+                return;
+            _equipAtResolution.Remove(solvingIndex);
+            _dialogs.SendEquipSpellLine(equipCard.Name, target.Name);
         }
 
         /// <summary>Four players: we've been knocked out (byPlayer: by whom).</summary>
@@ -560,6 +662,7 @@ namespace WindBot.Game
 
         public void OnChainSolved(int chainIndex)
         {
+            _equipAtResolution.Remove(chainIndex);   // it resolved without equipping
             Executor.OnChainSolved(chainIndex);
         }
 
@@ -583,6 +686,7 @@ namespace WindBot.Game
         /// </summary>
         public void OnChainEnd()
         {
+            _equipAtResolution.Clear();
             ClearSelections();
             Executor.OnChainEnd();
             CheckSurrender();

@@ -438,9 +438,10 @@ namespace WindBot.Game.AI
         // fieldspell: a Field Spell is activated. {0}: "the" and its name in lower case, or for a
         //   name in exceptions.txt, its name as written on the card.
         private static readonly string[] DefaultFieldSpell = { "Welcome to {0}!" };
-        // equipspell: an Equip Spell is activated from the hand. {0}: the monster it targets;
-        //   {1}: "the" and its name in lower case, or for a name in exceptions.txt, its name in
-        //   sentence case (only the first letter a capital).
+        // equipspell: a Spell or Trap effect that equips, or a monster effect that equips the
+        //   monster itself to another monster (see GameAI, equip lines). {0}: the monster equipped;
+        //   {1}: "the" and the equipped card's name in lower case, or for a name in exceptions.txt,
+        //   its name in sentence case (only the first letter a capital).
         private static readonly string[] DefaultEquipSpell = { "Take {1}, {0}!" };
         // spelltrap: a Normal or Continuous Spell from the hand, a Quick-Play Spell or a Normal or
         //   Continuous Trap that isn't answering an opponent, or a Pendulum Scale. {0}: its name in
