@@ -546,6 +546,10 @@ namespace WindBot.Game
             {
                 _futile.Add(data);
             }
+            if (type == 22) // Bot Theater: HINT_BOT_STATS, the categories of an effect in the list that comes next
+            {
+                _effectStats[data & 0xffff] = (data >> 16) & 0xf;
+            }
             if (type == 11) // HINT_ZONE
             {
                 Logger.DebugWriteLine("HINT_ZONE received: player=" + player + ", zone=" + data);
@@ -1728,6 +1732,9 @@ namespace WindBot.Game
 
             ClientCard attackcard = _duel.GetCard(ca, (CardLocation)la, sa);
             ClientCard defendcard = _duel.GetCard(cd, (CardLocation)ld, sd);
+            _duel.CurrentAttacker = attackcard;
+            _duel.CurrentDefender = ld == 0 ? null : defendcard;
+            _duel.CurrentAttackedSide = cd;
             if (_debug)
             {
                 if (defendcard == null) Logger.WriteLine("(" + (attackcard.Name ?? "UnKnowCard") + " direct attack!!)");
@@ -1792,11 +1799,13 @@ namespace WindBot.Game
         private void OnBattle(BinaryReader packet)
         {
             _duel.ClearUnderAttack();
+            _duel.ClearCurrentAttack();
         }
 
         private void OnAttackDisabled(BinaryReader packet)
         {
             _duel.ClearUnderAttack();
+            _duel.ClearCurrentAttack();
         }
 
         private void OnPosChange(BinaryReader packet)
@@ -1870,6 +1879,17 @@ namespace WindBot.Game
         // full-field rule with no zone at all, so everything they summon would go to the GY
         // (the game's HINT_BOT_FUTILE). We never activate those.
         private readonly HashSet<int> _futile = new HashSet<int>();
+
+        // Bot Theater: the categories of the effects in the list of the idle, battle or chain prompt
+        // that follows, by their places in it (the game's HINT_BOT_STATS): Duel.ActivateStats* flags.
+        private readonly Dictionary<int, int> _effectStats = new Dictionary<int, int>();
+
+        private void NoteActivateStats(int index, ClientCard card, int desc)
+        {
+            int flags;
+            if (card != null && _effectStats.TryGetValue(index, out flags))
+                _duel.SetActivateStats(card, desc, flags);
+        }
 
         // Bot Theater: whether a chain link we add now answers an opponent: the link before it is
         // theirs, or with no chain the moment is just after their summon or their attack
@@ -2068,6 +2088,7 @@ namespace WindBot.Game
             BattlePhase battle = _duel.BattlePhase;
 
             int count = packet.ReadByte();
+            _duel.ActivateStats.Clear();
             for (int i = 0; i < count; ++i)
             {
                 packet.ReadInt32(); // card id
@@ -2082,9 +2103,11 @@ namespace WindBot.Game
                     card.ActionIndex[0] = i;
                     battle.ActivableCards.Add(card);
                     battle.ActivableDescs.Add(desc);
+                    NoteActivateStats(i, card, desc);
                 }
             }
             _futile.Clear();
+            _effectStats.Clear();
 
             count = packet.ReadByte();
             for (int i = 0; i < count; ++i)
@@ -2363,6 +2386,10 @@ namespace WindBot.Game
                 descs.Add(desc);
                 forces.Add(forced);
             }
+            _duel.ActivateStats.Clear();
+            for (int i = 0; i < cards.Count; ++i)
+                NoteActivateStats(i, cards[i], descs[i]);
+            _effectStats.Clear();
 
             // Speed Square: leave out the effects whose summons would all go to the GY (unless a
             // chain link is forced and there's nothing else).
@@ -2485,6 +2512,7 @@ namespace WindBot.Game
 
         private void OnSelectIdleCmd(BinaryReader packet)
         {
+            _duel.ActivateStats.Clear();
             packet.ReadByte(); // player
 
             _duel.MainPhase = new MainPhase();
@@ -2539,8 +2567,10 @@ namespace WindBot.Game
                 card.ActionActivateIndex.Add(desc, i);
                 main.ActivableCards.Add(card);
                 main.ActivableDescs.Add(desc);
+                NoteActivateStats(i, card, desc);
             }
             _futile.Clear();
+            _effectStats.Clear();
 
             main.CanBattlePhase = packet.ReadByte() != 0;
             main.CanEndPhase = packet.ReadByte() != 0;

@@ -137,6 +137,17 @@ namespace WindBot.Game.AI.Decks
             // monster. Everything else goes on our monsters (or a teammate's).
             public bool EquipHarmful;
             public bool EquipRevives;      // an Equip Spell that Special Summons the monster it equips
+            // Temporary ATK/DEF changes (see "Temporary changes"): whether the text has one, which
+            // way, which values, how much (StatAmount for StatHow.Add), whose monsters, all of them.
+            public bool TempStat, StatUp, StatDown, StatAtk, StatDef, StatAll;
+            public StatHow StatKind;
+            public int StatAmount = -1;
+            public StatWho StatWho;
+            // What it checks: ATK/DEF thresholds and extremes, comparisons we can't work out.
+            public List<StatCheck> StatChecks;
+            public bool StatCompare;
+            // Temporary Level/Type/Attribute/name changes it makes, and those it mentions (Prop*).
+            public int TempProp, PropChecks;
 
             public bool Harmful { get { return Removal || Debuff || MassOpponent; } }
             public bool Helpful { get { return Buff || SpecialSummon || Search || Draw; } }
@@ -297,6 +308,7 @@ namespace WindBot.Game.AI.Decks
             p.EquipRevives = EquipRevivalRx.IsMatch(text);
             p.EquipHarmful = !p.EquipRevives && (EquipOpponentRx.IsMatch(text)
                 || !EquipOwnRx.IsMatch(text) && EquipHarmRx.IsMatch(text) && !EquipHelpRx.IsMatch(text));
+            ReadTemporaryChanges(description, p);
             return p;
         }
 
@@ -667,6 +679,9 @@ namespace WindBot.Game.AI.Decks
                 return false;   // a staple with its own logic above
             if (DefaultCheckWhetherCardIsNegated(Card))
                 return false;
+            _pendingStatTarget = null;
+            if (!TemporaryChangeAllowed(p))
+                return false;   // see "Temporary changes"
 
             bool facedownSpellTrap = Card.Location == CardLocation.SpellZone && Card.IsFacedown();
             bool spellTrap = Is(Card, CardType.Spell) || Is(Card, CardType.Trap) || facedownSpellTrap;
@@ -726,6 +741,7 @@ namespace WindBot.Game.AI.Decks
 
             _lastActivated = Card;
             _plan = plan;
+            _statTarget = _pendingStatTarget;
             return true;
         }
 
@@ -1450,6 +1466,7 @@ namespace WindBot.Game.AI.Decks
             base.OnChainEnd();
             _lastActivated = null;
             _plan = null;
+            _statTarget = null;
         }
 
         public override void OnNewPhase()
@@ -1457,6 +1474,7 @@ namespace WindBot.Game.AI.Decks
             base.OnNewPhase();
             _lastActivated = null;
             _plan = null;
+            _statTarget = null;
         }
 
         // -----------------------------------------------------------------------------
@@ -1712,6 +1730,514 @@ namespace WindBot.Game.AI.Decks
         private static readonly Regex GyTargetRx = new Regex(@"\btarget\b[^.;]*?\bin (?<whose>your opponent's|your|either) (gy|graveyard)\b", Rx);
 
         // -----------------------------------------------------------------------------
+        // Temporary changes: effects that only change ATK/DEF (or only a Level, Type, Attribute
+        // or name) until the end of the turn, the Battle Phase or the Damage Step.
+        //
+        // The game tells us each listed effect's categories (HINT_BOT_STATS: Duel.ActivateStats);
+        // the card's text says whether the change is temporary, which way it goes, by how much
+        // and to whose monsters. An effect whose categories are only ATK/DEF changes, with such a
+        // temporary change in its text, is used only:
+        //  - during an attack involving the monster it changes (our attacker or defender when it
+        //    raises, theirs when it lowers), if the change makes that battle go better for us
+        //    (e.g. a DEF boost only for our Defense Position monster being attacked, and only
+        //    when its DEF then reaches at least the attacker's ATK);
+        //  - chained to an effect whose text checks ATK/DEF ("with 1500 or more ATK", "the
+        //    highest ATK"...), if the change moves a monster to the helpful side of that check
+        //    (out of reach of the opponent's effect, into reach of ours); when we can't tell
+        //    which side helps (the effect compares ATK with something), it's allowed;
+        //  - otherwise (no chain, no attack) only on our turn before attacking, if this turn's
+        //    battle plan (see "Battle plan") is better with the change: it makes an attack
+        //    happen, turns a losing fight into a win, or adds damage.
+        // An effect with no category at all that only changes a Level, Type, Attribute or name
+        // until the end of the turn: when chained to something, only if that chain link's text
+        // mentions the same kind of thing (a Level, a Type...). Used on its own it's left alone
+        // (e.g. lining up an Xyz or Synchro Summon).
+        // An amount the text doesn't give as a number ("gains ATK equal to...") counts as 1000.
+
+        private enum StatWho { Any, Self, Own, Opp }
+        private enum StatHow { Unknown, Add, Zero, Halve, Double }
+
+        private class StatCheck
+        {
+            public bool Atk;         // checks ATK (else DEF)
+            public bool Extreme;     // "the highest/lowest ATK" (else a threshold)
+            public bool Highest;     // ...the highest
+            public int Value;        // threshold
+            public bool OrMore;      // "X or more" (else "X or less")
+        }
+
+        private const int PropLevel = 1, PropType = 2, PropAttribute = 4, PropName = 8;
+        // Duel.ActivateStats* (the game's HINT_BOT_STATS)
+        private const int StatsAtk = 0x1, StatsDef = 0x2, StatsOther = 0x4, StatsSent = 0x8;
+        private const int UnknownStatChange = 1000;
+
+        private static readonly Regex TempMarkRx = new Regex(@"until the end of (this|the) (turn|battle phase|damage step)|during this turn only", Rx);
+        private static readonly Regex StatGainLoseRx = new Regex(@"\b(?<verb>gains?|loses?)\s+(?:(?<amt>\d+)\s+)?(?<stat>ATK/DEF|ATK and DEF|ATK|DEF)\b", Rx);
+        private static readonly Regex StatBecomesRx = new Regex(@"\b(?<stat>ATK/DEF|ATK and DEF|ATK|DEF)\b(?:\s+and\s+(?:DEF|ATK))?\s+(?:become|becomes)\s+(?<to>0|half)\b", Rx);
+        private static readonly Regex StatHalvedRx = new Regex(@"\b(?<stat>ATK/DEF|ATK and DEF|ATK|DEF)\b[^.;]{0,25}\bhalved\b", Rx);
+        private static readonly Regex StatDoubledRx = new Regex(@"\b(?<stat>ATK/DEF|ATK and DEF|ATK|DEF)\b[^.;]{0,25}\bdoubled\b|\bdouble the (?<stat>ATK|DEF)\b", Rx);
+        private static readonly Regex StatUnknownAmountRx = new Regex(@"^\s*(for each|equal|x\s*\d|times|multiplied)", Rx);
+        private static readonly Regex StatThisCardRx = new Regex(@"\bthis card\s*$", Rx);
+        private static readonly Regex StatOppRx = new Regex(@"your opponent controls|your opponent currently controls|your opponent's|opponent's|they control", Rx);
+        private static readonly Regex StatOwnRx = new Regex(@"you control|you currently control|\byour (battling |face-up )?monsters?\b", Rx);
+        private static readonly Regex StatMonsterWordRx = new Regex(@"\bmonsters?\b", Rx);
+        private static readonly Regex StatPronounRx = new Regex(@"\b(that|those|the targeted|the) monsters?\b", Rx);
+        private static readonly Regex StatAllRx = new Regex(@"\ball\b|\bmonsters\b|\beach\b", Rx);
+        private static readonly Regex SentenceSplitRx = new Regex(@"(?<=\.)\s+|\n");
+        private static readonly Regex SubjectSplitRx = new Regex(@"[;:,]");
+        private static readonly Regex CheckThresholdRx = new Regex(@"\b(?<val>\d+) or (?<dir>more|less|higher|lower) (?<stat>ATK|DEF)\b|\b(?<stat>ATK|DEF) (?:of |is )?(?<val>\d+) or (?<dir>more|less|higher|lower)\b", Rx);
+        private static readonly Regex CheckExtremeRx = new Regex(@"\b(?<dir>highest|lowest) (?<stat>ATK|DEF)\b", Rx);
+        private static readonly Regex CheckCompareRx = new Regex(@"\b(ATK|DEF)\b[^.;]{0,15}\b(higher|lower|less|greater) than\b|\bless than or equal to\b[^.;]{0,20}\b(ATK|DEF)\b", Rx);
+        private static readonly Regex OffFieldRx = new Regex(@"\b(from|in) (your |the |their |your opponent's )?(deck|gy|graveyard|hand|extra deck)\b|\bbanished\b", Rx);
+        private static readonly Regex OriginalBeforeRx = new Regex(@"\boriginal\s*$", Rx);
+        private static readonly Regex TempLevelRx = new Regex(@"\blevels?\b[^.;]{0,30}\b(becomes?|increased?|decreased?|reduced?|lowered|raised)\b|\b(increase|reduce|decrease|lower|raise)\b[^.;]{0,30}\blevels?\b", Rx);
+        private static readonly Regex TempTypeRx = new Regex(@"\btype\b[^.;]{0,20}\bbecomes?\b|\bbecomes? (a |an )?[\w-]+-type\b", Rx);
+        private static readonly Regex TempAttributeRx = new Regex(@"\battribute\b[^.;]{0,20}\bbecomes?\b|\bbecomes? (LIGHT|DARK|WATER|FIRE|EARTH|WIND|DIVINE)\b", Rx);
+        private static readonly Regex TempNameRx = new Regex(@"\bname\b[^.;]{0,30}\b(becomes?|is treated as)\b|\btreated as ""[^""]+""", Rx);
+        private static readonly Regex CheckLevelRx = new Regex(@"\blevels?\b", Rx);
+        private static readonly Regex CheckTypeRx = new Regex(@"\b(Warrior|Spellcaster|Fairy|Fiend|Zombie|Machine|Aqua|Pyro|Rock|Winged Beast|Plant|Insect|Thunder|Dragon|Beast|Beast-Warrior|Dinosaur|Fish|Sea Serpent|Reptile|Psychic|Divine-Beast|Creator God|Wyrm|Cyberse|Illusion)(-Type)? monsters?\b|\btypes?\b", Rx);
+        private static readonly Regex CheckAttributeRx = new Regex(@"\b(LIGHT|DARK|WATER|FIRE|EARTH|WIND|DIVINE)\b|\b[Aa]ttributes?\b", RegexOptions.CultureInvariant);
+        private static readonly Regex CheckNameRx = new Regex(@"""[^""]+""|\bsame name\b|\bcard name\b|\boriginal name\b", Rx);
+
+        // What the card's text says about temporary changes it makes, and about the ATK/DEF,
+        // Levels, Types, Attributes and names it checks.
+        private static void ReadTemporaryChanges(string description, Profile p)
+        {
+            string[] sentences = SentenceSplitRx.Split(description.Replace('\r', ' '));
+            for (int i = 0; i < sentences.Length; ++i)
+            {
+                string s = sentences[i];
+                string prev = i > 0 ? sentences[i - 1] : "";
+                if (TempMarkRx.IsMatch(s))
+                {
+                    foreach (Match m in StatGainLoseRx.Matches(s))
+                    {
+                        bool up = m.Groups["verb"].Value.StartsWith("gain", StringComparison.OrdinalIgnoreCase);
+                        int amount = -1;
+                        StatHow how = StatHow.Unknown;
+                        if (m.Groups["amt"].Success && int.TryParse(m.Groups["amt"].Value, out amount))
+                        {
+                            how = StatHow.Add;
+                            if (StatUnknownAmountRx.IsMatch(s.Substring(m.Index + m.Length)))
+                            {
+                                how = StatHow.Unknown;
+                                amount = -1;
+                            }
+                        }
+                        else
+                            amount = -1;
+                        AddTemporaryStat(p, up, how, amount, m.Groups["stat"].Value, s.Substring(0, m.Index), prev);
+                    }
+                    foreach (Match m in StatBecomesRx.Matches(s))
+                        AddTemporaryStat(p, false, m.Groups["to"].Value == "0" ? StatHow.Zero : StatHow.Halve, -1, m.Groups["stat"].Value, s.Substring(0, m.Index), prev);
+                    foreach (Match m in StatHalvedRx.Matches(s))
+                        AddTemporaryStat(p, false, StatHow.Halve, -1, m.Groups["stat"].Value, s.Substring(0, m.Index), prev);
+                    foreach (Match m in StatDoubledRx.Matches(s))
+                        AddTemporaryStat(p, true, StatHow.Double, -1, m.Groups["stat"].Value, s.Substring(0, m.Index), prev);
+                    if (TempLevelRx.IsMatch(s))
+                        p.TempProp |= PropLevel;
+                    if (TempTypeRx.IsMatch(s))
+                        p.TempProp |= PropType;
+                    if (TempAttributeRx.IsMatch(s))
+                        p.TempProp |= PropAttribute;
+                    if (TempNameRx.IsMatch(s))
+                        p.TempProp |= PropName;
+                }
+
+                if (OffFieldRx.IsMatch(s))
+                    continue;   // about cards in the Deck, hand, GY...: changes on the field don't matter
+                foreach (Match m in CheckThresholdRx.Matches(s))
+                {
+                    if (OriginalBeforeRx.IsMatch(s.Substring(0, m.Index)))
+                        continue;   // original ATK/DEF: temporary changes don't move it
+                    int value;
+                    if (!int.TryParse(m.Groups["val"].Value, out value))
+                        continue;
+                    string dir = m.Groups["dir"].Value.ToLowerInvariant();
+                    AddStatCheck(p, new StatCheck
+                    {
+                        Atk = m.Groups["stat"].Value.Equals("ATK", StringComparison.OrdinalIgnoreCase),
+                        Value = value,
+                        OrMore = dir == "more" || dir == "higher",
+                    });
+                }
+                foreach (Match m in CheckExtremeRx.Matches(s))
+                {
+                    if (OriginalBeforeRx.IsMatch(s.Substring(0, m.Index)))
+                        continue;
+                    AddStatCheck(p, new StatCheck
+                    {
+                        Atk = m.Groups["stat"].Value.Equals("ATK", StringComparison.OrdinalIgnoreCase),
+                        Extreme = true,
+                        Highest = m.Groups["dir"].Value.Equals("highest", StringComparison.OrdinalIgnoreCase),
+                    });
+                }
+                if (CheckCompareRx.IsMatch(s) && s.IndexOf("original", StringComparison.OrdinalIgnoreCase) < 0)
+                    p.StatCompare = true;
+            }
+            if (CheckLevelRx.IsMatch(description))
+                p.PropChecks |= PropLevel;
+            if (CheckTypeRx.IsMatch(description))
+                p.PropChecks |= PropType;
+            if (CheckAttributeRx.IsMatch(description))
+                p.PropChecks |= PropAttribute;
+            if (CheckNameRx.IsMatch(description))
+                p.PropChecks |= PropName;
+        }
+
+        private static void AddStatCheck(Profile p, StatCheck check)
+        {
+            if (p.StatChecks == null)
+                p.StatChecks = new List<StatCheck>();
+            p.StatChecks.Add(check);
+        }
+
+        // One temporary ATK/DEF change in the text ("before": the sentence up to it; "prev": the
+        // sentence before, for "Target 1 monster you control. It gains..."). The first one found
+        // decides the amount and whose monsters; any lowering and raising both: a mixed effect.
+        private static void AddTemporaryStat(Profile p, bool up, StatHow how, int amount, string stat, string before, string prev)
+        {
+            bool first = !p.TempStat;
+            p.TempStat = true;
+            if (up)
+                p.StatUp = true;
+            else
+                p.StatDown = true;
+            if (stat.IndexOf("ATK", StringComparison.OrdinalIgnoreCase) >= 0)
+                p.StatAtk = true;
+            if (stat.IndexOf("DEF", StringComparison.OrdinalIgnoreCase) >= 0)
+                p.StatDef = true;
+            if (!first)
+                return;
+            p.StatKind = how;
+            p.StatAmount = amount;
+            string[] parts = SubjectSplitRx.Split(before);
+            string subject = parts[parts.Length - 1];
+            StatWho who;
+            if (StatThisCardRx.IsMatch(subject))
+                who = StatWho.Self;
+            else if (StatOwnRx.IsMatch(subject))
+                who = StatWho.Own;
+            else if (StatOppRx.IsMatch(subject))
+                who = StatWho.Opp;
+            else if (StatMonsterWordRx.IsMatch(subject) && !StatPronounRx.IsMatch(subject))
+                who = StatWho.Any;
+            else
+            {
+                string context = before + " " + prev;
+                bool opp = StatOppRx.IsMatch(context), own = StatOwnRx.IsMatch(context);
+                who = opp && !own ? StatWho.Opp : own && !opp ? StatWho.Own : StatWho.Any;
+            }
+            p.StatWho = who;
+            p.StatAll = StatAllRx.IsMatch(subject);
+        }
+
+        // The temporary change's effect on one value of a monster (its ATK or DEF now).
+        private static int ChangeFor(Profile p, int current)
+        {
+            current = Math.Max(0, current);
+            switch (p.StatKind)
+            {
+                case StatHow.Add:
+                    return p.StatUp ? p.StatAmount : -p.StatAmount;
+                case StatHow.Zero:
+                    return -current;
+                case StatHow.Halve:
+                    return -(current / 2);
+                case StatHow.Double:
+                    return current;
+                default:
+                    return p.StatUp ? UnknownStatChange : -UnknownStatChange;
+            }
+        }
+
+        private int[] DeltaFor(Profile p, ClientCard m)
+        {
+            return new int[] { p.StatAtk ? ChangeFor(p, m.Attack) : 0, p.StatDef ? ChangeFor(p, m.Defense) : 0 };
+        }
+
+        // The monster our activation should pick (its target), once it's decided on; the
+        // changes the battle plan is being tried with (null: none; per monster: ATK, DEF).
+        private ClientCard _pendingStatTarget;
+        private ClientCard _statTarget;
+        private Dictionary<ClientCard, int[]> _statDelta;
+
+        private int[] StatDeltaOf(ClientCard card)
+        {
+            int[] delta;
+            if (_statDelta != null && card != null && _statDelta.TryGetValue(card, out delta))
+                return delta;
+            return null;
+        }
+
+        // A monster's power for the battle plan, with the change being tried.
+        private int Boosted(ClientCard card, int power, bool usesDef)
+        {
+            int[] delta = StatDeltaOf(card);
+            if (delta == null)
+                return power;
+            return Math.Max(0, power + delta[usesDef ? 1 : 0]);
+        }
+
+        private bool TemporaryChangeAllowed(Profile p)
+        {
+            int stats = Duel.GetActivateStats(Card, ActivateDescription);
+            if ((stats & StatsSent) == 0)
+                return true;   // an older game that doesn't say
+            bool statOnly = (stats & (StatsAtk | StatsDef)) != 0 && (stats & StatsOther) == 0;
+            if (statOnly && p.TempStat)
+                return StatChangeAllowed(p);
+            bool noCategory = (stats & (StatsAtk | StatsDef | StatsOther)) == 0;
+            if (noCategory && p.TempProp != 0 && !p.TempStat && Duel.CurrentChain.Count > 0)
+            {
+                ClientCard last = Duel.CurrentChain[Duel.CurrentChain.Count - 1];
+                return last != null && (GetProfile(last.Id).PropChecks & p.TempProp) != 0;
+            }
+            return true;
+        }
+
+        private bool StatChangeAllowed(Profile p)
+        {
+            if (p.StatUp == p.StatDown)
+                return true;   // raises and lowers: not a plain boost or cut
+            if (p.StatDown && (p.StatWho == StatWho.Self || p.StatWho == StatWho.Own))
+                return true;   // lowers our own monster (usually for something else it gives)
+            bool attack = Duel.CurrentAttacker != null;
+            if (attack && BattleChangeHelps(p))
+                return true;
+            if (Duel.CurrentChain.Count > 0)
+                return ChainChangeHelps(p);
+            if (attack)
+                return false;
+            return PlanChangeHelps(p);
+        }
+
+        // The monsters the change could go on: ours when it raises, the opponents' when it
+        // lowers (when chained, an effect for any monster may also go the other way: lowering
+        // our own to dodge "X or more ATK", say).
+        private List<ClientCard> StatCandidates(Profile p, bool chained)
+        {
+            List<ClientCard> list = new List<ClientCard>();
+            if (p.StatWho == StatWho.Self)
+            {
+                if (Card.Location == CardLocation.MonsterZone && Card.IsFaceup())
+                    list.Add(Card);
+                return list;
+            }
+            IEnumerable<ClientCard> ours = Bot.GetMonsters().Where(m => m.IsFaceup());
+            IEnumerable<ClientCard> theirs = Enemy.GetMonsters().Where(m => m.IsFaceup());
+            if (p.StatUp)
+            {
+                list.AddRange(ours);
+                if (chained && p.StatWho == StatWho.Any)
+                    list.AddRange(theirs);
+            }
+            else
+            {
+                list.AddRange(theirs);
+                if (chained && p.StatWho == StatWho.Any)
+                    list.AddRange(ours);
+            }
+            return list;
+        }
+
+        private List<List<ClientCard>> StatGroups(Profile p, List<ClientCard> candidates)
+        {
+            if (p.StatAll)
+                return new List<List<ClientCard>> { candidates };
+            return candidates.Select(c => new List<ClientCard> { c }).ToList();
+        }
+
+        // The attack going on, for us: what we destroy and the damage we deal, less what we lose
+        // and the damage we take. "changed": the monster with the change (dAtk, dDef) applied.
+        private long BattleScore(ClientCard attacker, ClientCard defender, ClientCard changed, int dAtk, int dDef)
+        {
+            bool weAttack = attacker.Controller == 0;
+            int atk = Math.Max(0, attacker.Attack + (attacker == changed ? dAtk : 0));
+            if (defender == null)
+                return weAttack ? atk : -atk;
+            bool defense = defender.IsDefense();
+            int value;
+            if (defense)
+                value = defender.IsFacedown() && defender.Id == 0 ? UnknownFaceDownDefense : defender.Defense + (defender == changed ? dDef : 0);
+            else
+                value = defender.Attack + (defender == changed ? dAtk : 0);
+            value = Math.Max(0, value);
+            bool attackerLost = false, defenderLost = false;
+            int toAttacker = 0, toDefender = 0;
+            if (defense)
+            {
+                if (atk > value)
+                    defenderLost = true;
+                else if (atk < value)
+                    toAttacker = value - atk;
+            }
+            else if (atk > value)
+            {
+                defenderLost = true;
+                toDefender = atk - value;
+            }
+            else if (atk < value)
+            {
+                attackerLost = true;
+                toAttacker = value - atk;
+            }
+            else if (atk > 0)
+            {
+                attackerLost = true;
+                defenderLost = true;
+            }
+            long attackerValue = Value(attacker), defenderValue = Value(defender);
+            if (weAttack)
+                return (defenderLost ? defenderValue : 0) - (attackerLost ? attackerValue : 0) + toDefender - toAttacker;
+            return (attackerLost ? attackerValue : 0) - (defenderLost ? defenderValue : 0) + toAttacker - toDefender;
+        }
+
+        // During an attack: on our battling monster when it raises, theirs when it lowers, if the
+        // battle then goes better for us.
+        private bool BattleChangeHelps(Profile p)
+        {
+            ClientCard attacker = Duel.CurrentAttacker, defender = Duel.CurrentDefender;
+            if (attacker == null)
+                return false;
+            bool weAttack = attacker.Controller == 0;
+            bool weDefend = defender != null ? defender.Controller == 0 : Duel.CurrentAttackedSide == 0;
+            if (weAttack == weDefend)
+                return false;   // a battle between others (or our own monsters)
+            ClientCard ours = weAttack ? attacker : defender, theirs = weAttack ? defender : attacker;
+            ClientCard subject = p.StatUp ? ours : theirs;
+            if (subject == null || !subject.IsFaceup() || subject.Location != CardLocation.MonsterZone)
+                return false;
+            if (p.StatWho == StatWho.Self && subject != Card)
+                return false;
+            if (p.StatUp && p.StatWho == StatWho.Opp)
+                return false;
+            int[] delta = DeltaFor(p, subject);
+            long before = BattleScore(attacker, defender, null, 0, 0);
+            long after = BattleScore(attacker, defender, subject, delta[0], delta[1]);
+            if (after <= before)
+                return false;
+            _pendingStatTarget = subject;
+            return true;
+        }
+
+        // Chained to an effect that checks ATK/DEF: if the change moves one of the monsters it
+        // checks to the helpful side.
+        private bool ChainChangeHelps(Profile p)
+        {
+            ClientCard last = Duel.CurrentChain[Duel.CurrentChain.Count - 1];
+            if (last == null)
+                return false;
+            Profile lp = GetProfile(last.Id);
+            bool checks = lp.StatChecks != null && lp.StatChecks.Count > 0;
+            if (!checks)
+                return lp.StatCompare;   // compares ATK/DEF with something: we can't tell which side helps
+            bool theirLink = Duel.LastChainPlayer == 1;
+            List<ClientCard> ours = Bot.GetMonsters().Where(m => m.IsFaceup()).ToList();
+            List<ClientCard> theirs = Enemy.GetMonsters().Where(m => m.IsFaceup()).ToList();
+            if (theirLink && Duel.LastChainTargets.Any(t => ours.Contains(t)))
+                ours = ours.Where(m => Duel.LastChainTargets.Contains(m)).ToList();   // what it aims at
+            List<ClientCard> everyone = Bot.GetMonsters().Concat(Enemy.GetMonsters()).Where(m => m.IsFaceup()).ToList();
+            foreach (List<ClientCard> group in StatGroups(p, StatCandidates(p, true)))
+            {
+                Dictionary<ClientCard, int[]> delta = group.ToDictionary(m => m, m => DeltaFor(p, m));
+                foreach (StatCheck check in lp.StatChecks)
+                {
+                    Func<ClientCard, bool, int> valueOf = (m, changed) =>
+                    {
+                        int[] d;
+                        int v = check.Atk ? m.Attack : m.Defense;
+                        if (changed && delta.TryGetValue(m, out d))
+                            v += check.Atk ? d[0] : d[1];
+                        return Math.Max(0, v);
+                    };
+                    Func<ClientCard, bool, bool> caught;
+                    if (check.Extreme)
+                    {
+                        caught = (m, changed) =>
+                        {
+                            if (everyone.Count == 0)
+                                return false;
+                            int v = valueOf(m, changed);
+                            int edge = check.Highest ? everyone.Max(x => valueOf(x, changed)) : everyone.Min(x => valueOf(x, changed));
+                            return v == edge;
+                        };
+                    }
+                    else
+                    {
+                        caught = (m, changed) => check.OrMore ? valueOf(m, changed) >= check.Value : valueOf(m, changed) <= check.Value;
+                    }
+                    bool helps = ours.Any(m => caught(m, false) && !caught(m, true));   // our monster gets out of it
+                    if (!theirLink && theirs.Any(m => !caught(m, false) && caught(m, true)))
+                        helps = true;   // theirs gets into our effect's reach
+                    if (helps)
+                    {
+                        _pendingStatTarget = group.Count == 1 ? group[0] : null;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        // No chain, no attack: on our turn before attacking, if the battle plan gets better.
+        private bool PlanChangeHelps(Profile p)
+        {
+            if (Duel.Player != 0)
+                return false;
+            bool main1 = Duel.Phase == DuelPhase.Main1;
+            bool battle = Duel.Phase == DuelPhase.BattleStart || Duel.Phase == DuelPhase.BattleStep;
+            if (main1 ? !CanAttackThisTurn(null) : !battle)
+                return false;
+            List<ClientCard> candidates = StatCandidates(p, false);
+            if (candidates.Count == 0)
+                return false;
+            long best = PlanScoreWith(null, main1);
+            bool found = false;
+            ClientCard target = null;
+            foreach (List<ClientCard> group in StatGroups(p, candidates))
+            {
+                Dictionary<ClientCard, int[]> delta = group.ToDictionary(m => m, m => DeltaFor(p, m));
+                long score = PlanScoreWith(delta, main1);
+                if (score > best)
+                {
+                    best = score;
+                    found = true;
+                    target = group.Count == 1 ? group[0] : null;
+                }
+            }
+            if (found)
+                _pendingStatTarget = target;
+            return found;
+        }
+
+        private long PlanScoreWith(Dictionary<ClientCard, int[]> delta, bool main1)
+        {
+            _statDelta = delta;
+            try
+            {
+                BattlePlan plan;
+                if (main1)
+                    plan = MainPhasePlan(null);
+                else
+                {
+                    if (Duel.BattlePhase == null)
+                        return 0;
+                    List<Fighter> fighters = Duel.BattlePhase.AttackableCards
+                        .Select(c => NewFighter(c, Boosted(c, c.GetAttackPower(), false), c.Id)).ToList();
+                    foreach (Fighter f in fighters)
+                        f.Direct = f.Card.CanDirectAttack;
+                    plan = PlanBattle(fighters, Enemy.GetMonsters(), false);
+                }
+                return plan.Attacks.Count == 0 ? 0 : plan.Score;
+            }
+            finally
+            {
+                _statDelta = null;
+            }
+        }
+
+        // -----------------------------------------------------------------------------
         // Battle plan: which of our monsters attack what this turn.
         //
         // Every way of pairing our attackers with opposing monsters they can beat is tried
@@ -1844,7 +2370,8 @@ namespace WindBot.Game.AI.Decks
                     canSwitch = false;   // stays face-down (see SmartRepos)
                 if (!inAttack && !fromDefense && !canSwitch)
                     continue;
-                int power = fromDefense && (traits & BattleTraits.DefenseIsPower) != 0 ? Def(m) : Atk(m);
+                bool usesDef = fromDefense && (traits & BattleTraits.DefenseIsPower) != 0;
+                int power = Boosted(m, usesDef ? Def(m) : Atk(m), usesDef);   // (with a temporary change being tried)
                 fighters.Add(NewFighter(m, power, m.Id));
             }
             if (extra != null)
@@ -1888,6 +2415,9 @@ namespace WindBot.Game.AI.Decks
                 // guess for face-down ones...).
                 f.Card.RealPower = inBattle ? f.Card.GetAttackPower() : f.Power;
                 defender.RealPower = defender.GetDefensePower();
+                int[] delta = defender.IsFaceup() ? StatDeltaOf(defender) : null;   // a temporary change being tried
+                if (delta != null)
+                    defender.RealPower = Math.Max(0, defender.RealPower + (defender.IsAttack() ? delta[0] : delta[1]));
                 if (!OnPreBattleBetween(f.Card, defender))
                     return o;
                 power = f.Card.RealPower;
@@ -1899,6 +2429,9 @@ namespace WindBot.Game.AI.Decks
                     return o;
                 power = f.Power;
                 toughness = Toughness(defender);
+                int[] delta = defender.IsFaceup() ? StatDeltaOf(defender) : null;
+                if (delta != null)
+                    toughness = Math.Max(0, toughness + (defender.IsAttack() ? delta[0] : delta[1]));
             }
             bool attackPosition = defender.IsFaceup() && defender.IsAttack();
             bool indestructible = defender.IsMonsterInvincible();
@@ -2141,6 +2674,16 @@ namespace WindBot.Game.AI.Decks
                 max = cards.Count;
             if (min > max)
                 return null;
+
+            // The monster our temporary ATK/DEF change was meant for (see "Temporary changes").
+            if (_statTarget != null && min <= 1 && cards.Contains(_statTarget)
+                && (hint == HintMsg.Faceup || hint == HintMsg.Target || hint == HintMsg.Self || hint == HintMsg.Oppo
+                    || hint == HintMsg.FaceupAttack || hint == HintMsg.FaceupDefense))
+            {
+                ClientCard target = _statTarget;
+                _statTarget = null;
+                return new List<ClientCard> { target };
+            }
 
             // The plan made when we activated this removal effect (see PlanRemoval).
             RemovalPlan plan = _plan != null && SourceCardId() == _plan.SourceId ? _plan : null;

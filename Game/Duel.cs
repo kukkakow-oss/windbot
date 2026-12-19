@@ -48,6 +48,43 @@ namespace WindBot.Game
         public int SolvingChainIndex { get; set; }
         public IList<int> NegatedChainIndexList { get; set; }
 
+        // Bot Theater: the attack going on, from its declaration until damage is calculated (or the
+        // attack is stopped): the attacking monster, the one attacked (null: a direct attack) and
+        // the side attacked. Null when there's none.
+        public ClientCard CurrentAttacker;
+        public ClientCard CurrentDefender;
+        public int CurrentAttackedSide = -1;
+
+        // Bot Theater: the categories of the effects in the prompt we're answering (the game's
+        // HINT_BOT_STATS), by card and description: ActivateStats* flags. 0: not known.
+        public const int ActivateStatsAtk = 0x1;      // changes ATK
+        public const int ActivateStatsDef = 0x2;      // changes DEF
+        public const int ActivateStatsOther = 0x4;    // does something else (any other category)
+        public const int ActivateStatsSent = 0x8;     // (the game sent them)
+        public readonly Dictionary<ClientCard, Dictionary<int, int>> ActivateStats = new Dictionary<ClientCard, Dictionary<int, int>>();
+
+        public int GetActivateStats(ClientCard card, int desc)
+        {
+            Dictionary<int, int> byDesc;
+            int flags;
+            if (card != null && ActivateStats.TryGetValue(card, out byDesc) && byDesc.TryGetValue(desc, out flags))
+                return flags;
+            return 0;
+        }
+
+        public void SetActivateStats(ClientCard card, int desc, int flags)
+        {
+            if (card == null)
+                return;
+            Dictionary<int, int> byDesc;
+            if (!ActivateStats.TryGetValue(card, out byDesc))
+            {
+                byDesc = new Dictionary<int, int>();
+                ActivateStats[card] = byDesc;
+            }
+            byDesc[desc] = flags;
+        }
+
         public Duel()
         {
             Fields = new ClientField[2];
@@ -429,6 +466,14 @@ namespace WindBot.Game
             }
             Fields[1].BattlingMonster = null;
             Fields[1].UnderAttack = false;
+            ClearCurrentAttack();
+        }
+
+        public void ClearCurrentAttack()
+        {
+            CurrentAttacker = null;
+            CurrentDefender = null;
+            CurrentAttackedSide = -1;
         }
 
         /// <summary>
