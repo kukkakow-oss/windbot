@@ -126,10 +126,12 @@ namespace WindBot.Game.AI
         }
 
         // Bot Theater: in "attack", "directattack", "monstereffect" and "quickeffect" lines, {0}
-        // (the monster) is only its name up to the first comma ("Albaz, attack!" for "Albaz, the
-        // Ashened"), or, with no comma, up to "the" if that's the first word starting with a small
-        // letter ("Maestroke" for "Maestroke the Symphony Djinn", but "Keeper of the Shrine"
-        // stays whole). The names below stay whole too: cut at "the", they'd read oddly.
+        // (the monster) is its name without the archetype it starts with ("Reactor Dragon" for
+        // "Ancient Gear Reactor Dragon"; see ShortNames and Dialogs/shortnames.txt), and then only
+        // up to the first comma ("Albaz, attack!" for "Albaz, the Ashened"), or, with no comma, up
+        // to "the" if that's the first word starting with a small letter ("Maestroke" for
+        // "Maestroke the Symphony Djinn", but "Keeper of the Shrine" stays whole). The names below
+        // stay whole: cut at "the", they'd read oddly.
         private static readonly HashSet<string> KeepWholeName = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "Beyond the Pendulum",
@@ -142,15 +144,14 @@ namespace WindBot.Game.AI
             "The Shadow Who Controls the Dark",
         };
 
-        private static string ShortName(string name)
+        private string ShortName(string name)
         {
-            if (string.IsNullOrEmpty(name))
+            if (string.IsNullOrEmpty(name) || KeepWholeName.Contains(name.Trim()))
                 return name;
+            name = _shortNames.Skip(name);
             int comma = name.IndexOf(',');
             if (comma > 0)
                 return name.Substring(0, comma).TrimEnd();
-            if (KeepWholeName.Contains(name.Trim()))
-                return name;
             string[] words = name.Split(' ');
             for (int i = 0; i < words.Length; ++i)
             {
@@ -269,8 +270,12 @@ namespace WindBot.Game.AI
         public Dialogs(GameClient game)
         {
             _game = game;
+            _shortNames = new ShortNames();
             Load(game.Dialog);
         }
+
+        // Bot Theater: the archetype part left out of shortened names (see ShortName).
+        private readonly ShortNames _shortNames;
 
         /// <summary>
         /// Bot Theater (every mode): the lines come from Dialogs/4ffa.json when that file is there

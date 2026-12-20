@@ -1,0 +1,179 @@
+# Bot Theater: how a monster's name is shortened in the "attack", "monstereffect", "quickeffect"
+# and "directattack" lines (the other lines say the whole name).
+#
+# A name that starts with the name of an archetype the card belongs to (its archetypes come from
+# cards.cdb, their names from the game's strings.conf) is said without it, and without a " - "
+# after it: "Ancient Gear Reactor Dragon" says "Reactor Dragon", "Blackwing - Gale the
+# Whirlwind" says "Gale" (then the usual rules: up to a comma, or up to "the"). Nothing is
+# skipped if that would leave nothing, or leave something starting with a small letter or a
+# sign ("Nekroz of Brionac", "Sky Striker Ace = Zero" stay whole).
+#
+# Edit this file freely: WindBot reads it as each duel starts. Case doesn't matter. Without
+# this file, no archetype is skipped.
+#   A name on its own: an archetype that stays at the start of names (as strings.conf names it;
+#       it keeps longer archetype names starting with it too: "Horus" keeps "Horus the Black
+#       Flame Dragon", "Cyber" keeps "Cyber Angel").
+#   "+" then words: a beginning always skipped (with a " - " after it), archetype or not.
+#   "+" then words, "|", then more words: the first part is skipped only when the name goes on
+#       with the second ("+Shiranui|Spectralsword": "Shiranui Spectralsword Shade" says
+#       "Spectralsword Shade").
+#   "-" then text: taken out wherever it is in the name.
+#   "#": a comment.
+
+# Archetypes kept
+Adventurer Token
+Agent
+The Agent
+Albaz
+Fallen of Albaz
+Amazement
+Amorphage
+Angelechy
+Appliancer
+Armed Dragon
+Aroma
+Ashened
+Assault Mode
+/Assault Mode
+Black Luster
+Black Luster Soldier
+Black Rose Dragon
+Buster Blader
+Chaos
+Cipher
+Cyber
+Cyber Dragon
+Cyberdark
+Dark Magician
+Despia
+Dinomorphia
+Dododo
+Dodododo
+Doomz
+Dracoslayer
+Earthbound
+Eldlich
+Elfnote
+Endymion
+Enneacraft
+Fairy Tale Prologue
+Familiar-Possessed
+Possessed
+Familiar
+Fiendsmith
+Flame Swordsman
+Fleur
+Floowandereeze
+Frog
+Gagaga
+Gagagaga
+Gaia
+Gaia The Fierce Knight
+Galaxy
+Ganbara
+Gate Guardian
+Gearfied
+Gearfried
+Geargia
+Gem-
+Ghoti
+Glacial Beast
+GMX
+Harpy
+Harpy Lady
+Harpie
+Harpie Lady
+Heroic
+Horus
+K9
+Kaiju
+Kashtira
+Kewl
+Kuriboh
+Laval
+Light and Darkness Ritual
+Magician
+Magistus
+Maliss
+Memento
+Metalmorph
+Millennium
+Mimighoul
+Mitsurugi
+Monarch
+Mystical Beast
+Mystical Beast of the Forest
+Mythical Beast
+Nekroz
+Nemeses
+Ninja
+Number
+Numeron
+Orcust
+Parshath
+Psy-Frame
+Psychic
+Purrely
+Qli
+Ragnaraika
+Raise Moon
+Red Dragon Archfiend
+Risebell
+Shirainui
+Shiranui
+Shirainui Spectralsword
+Shiranui Spectralsword
+Silent Magician
+Silent Swordsman
+Silent
+Simorgh
+Sinful Spoils
+Skull Servant
+Spellbook
+The Phantom Knights
+Thunder Dragon
+Tistina
+Utopia
+Vassal
+Visas Starfrost
+Visas
+Watt
+World Legacy
+World Chalice
+Yubel
+Yummy
+Zefra
+Zubaba
+Zubababa
+
+# Beginnings always skipped
++Adamancipator Risen
++Ancient Warriors
++Aromage
++Aromaseraphy
++Bujingi
++Bujinki
++Bujintei
++D.D.M.
++Dragunity Knight
++Earthbound Immortal
++Brotherhood of the Fire Fist
++Fossil Dragon
++Fossil Machine
++Fossil Warrior
++Gem-Knight
++Gold Pride
++Gravekeeper's
++Gunkan Suship
++Lyrilusc
++Raidraptor
++Shirainui|Spectralsword
++Shiranui|Spectralsword
++Six Samurai
++The Weather Painter
++DZW
++SZW
++ZW
+
+# Taken out anywhere
+-/Assault Mode
