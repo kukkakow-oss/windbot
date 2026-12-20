@@ -2094,6 +2094,8 @@ namespace WindBot.Game
 
         public BattlePhaseAction Attack(ClientCard attacker, ClientCard defender)
         {
+            if (defender == null)
+                attacker = WeakestFinisher(attacker);
             if (defender != null)
             {
                 string cardName = defender.Name ?? "monster";
@@ -2108,6 +2110,34 @@ namespace WindBot.Game
             if (FourPlayerAttackDecided != null)
                 FourPlayerAttackDecided(attacker, defender);
             return new BattlePhaseAction(BattlePhaseAction.BattleAction.Attack, attacker.ActionIndex);
+        }
+
+        /// <summary>
+        /// Bot Theater, four players and three-a-side (not Speed Square): a direct attack that would
+        /// knock its target out (ATK at least their LP) is made by our weakest monster that still
+        /// would and may attack directly now, keeping the stronger ones for other attacks.
+        /// </summary>
+        private ClientCard WeakestFinisher(ClientCard attacker)
+        {
+            if (attacker == null || !Duel.IsFourPlayer || SpeedSquare || Duel.BattlePhase == null)
+                return attacker;
+            int side = Duel.DirectAttackTarget();
+            if (side <= 0)
+                return attacker;
+            int lp = Duel.Sides[side].LifePoints;
+            if (lp <= 0 || attacker.Attack < lp)
+                return attacker;
+            ClientCard weakest = attacker;
+            foreach (ClientCard card in Duel.BattlePhase.AttackableCards)
+            {
+                if (card != null && card.CanDirectAttack && card.Attack >= lp && card.Attack < weakest.Attack
+                        && !_attackersWithInvalidPreselectedTarget.Contains(card))
+                    weakest = card;
+            }
+            if (weakest != attacker)
+                Logger.DebugWriteLine("Direct attack: " + weakest.Name + " (" + weakest.Attack + ") instead of " + attacker.Name
+                    + " (" + attacker.Attack + ") is enough for " + lp + " LP.");
+            return weakest;
         }
 
         public BattlePhaseAction ToEndPhase()

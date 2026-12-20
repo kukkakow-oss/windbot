@@ -397,6 +397,30 @@ namespace WindBot.Game
         }
 
         /// <summary>
+        /// Four players and three-a-side: whom a direct attack goes to (the side, or -1): an
+        /// opponent who can be attacked directly if there is one (no monsters; three-a-side, none
+        /// in their three Monster Zones), and of those the one with the fewest LP.
+        /// </summary>
+        public int DirectAttackTarget()
+        {
+            int best = -1;
+            bool bestOpen = false;
+            for (int side = 1; side < SeatCount; ++side)
+            {
+                if (SideOut[side] || !IsOpponent(side) || Sides[side].Hand == null)
+                    continue;
+                bool open = IsThreeASide ? ThreeZonesEmpty(side, null) : Sides[side].GetMonsterCount() == 0;
+                if (best < 0 || (open && !bestOpen)
+                    || (open == bestOpen && Sides[side].LifePoints < Sides[best].LifePoints))
+                {
+                    best = side;
+                    bestOpen = open;
+                }
+            }
+            return best;
+        }
+
+        /// <summary>
         /// Four players: the side (1-3) of an opponent's card in a Monster Zone (the combined
         /// enemy field doesn't say whose it is), or -1.
         /// </summary>

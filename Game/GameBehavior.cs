@@ -1222,7 +1222,7 @@ namespace WindBot.Game
             }
             else
             {
-                _plannedDirectSide = PlanDirectTarget();
+                _plannedDirectSide = _duel.DirectAttackTarget();
                 _ai.SayChosenAttack(attacker.Name, null, SideName(_plannedDirectSide), true);
             }
         }
@@ -1234,28 +1234,6 @@ namespace WindBot.Game
                 if (_duel.Sides[side].MonsterZone.Contains(card))
                     return side;
             return -1;
-        }
-
-        // Four players: whom a direct attack goes to: an opponent with no monsters if there is
-        // one, and of those the one with the fewest LP.
-        private int PlanDirectTarget()
-        {
-            int best = -1;
-            bool bestOpen = false;
-            for (int side = 1; side < _duel.SeatCount; ++side)
-            {
-                if (_duel.SideOut[side] || !_duel.IsOpponent(side) || _duel.Sides[side].Hand == null)
-                    continue;
-                // (three-a-side: open only with no monster in any of their three Monster Zones)
-                bool open = _duel.IsThreeASide ? _duel.ThreeZonesEmpty(side, null) : _duel.Sides[side].GetMonsterCount() == 0;
-                if (best < 0 || (open && !bestOpen)
-                    || (open == bestOpen && _duel.Sides[side].LifePoints < _duel.Sides[best].LifePoints))
-                {
-                    best = side;
-                    bestOpen = open;
-                }
-            }
-            return best;
         }
 
         // Four players: the name of the player on that side.
