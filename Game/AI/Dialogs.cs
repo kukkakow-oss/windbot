@@ -127,7 +127,8 @@ namespace WindBot.Game.AI
 
         // Bot Theater: in "attack", "directattack", "monstereffect" and "quickeffect" lines, {0}
         // (the monster) is its name without the archetype it starts with ("Reactor Dragon" for
-        // "Ancient Gear Reactor Dragon"; see ShortNames and Dialogs/shortnames.txt), and then only
+        // "Ancient Gear Reactor Dragon"; see ShortNames and Dialogs/shortnames.txt; a name with
+        // "/Assault Mode" is said without it, and isn't shortened any other way), and then only
         // up to the first comma ("Albaz, attack!" for "Albaz, the Ashened"), or, with no comma, up
         // to "the" if that's the first word starting with a small letter ("Maestroke" for
         // "Maestroke the Symphony Djinn", but "Keeper of the Shrine" stays whole). The names below
@@ -148,6 +149,9 @@ namespace WindBot.Game.AI
         {
             if (string.IsNullOrEmpty(name) || KeepWholeName.Contains(name.Trim()))
                 return name;
+            string takenOut;
+            if (_shortNames.TakeOut(name, out takenOut))
+                return takenOut;    // ("/Assault Mode" out: no other shortening)
             name = _shortNames.Skip(name);
             int comma = name.IndexOf(',');
             if (comma > 0)

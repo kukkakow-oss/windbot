@@ -5,8 +5,10 @@
 # cards.cdb, their names from the game's strings.conf) is said without it, and without a " - "
 # after it: "Ancient Gear Reactor Dragon" says "Reactor Dragon", "Blackwing - Gale the
 # Whirlwind" says "Gale" (then the usual rules: up to a comma, or up to "the"). Nothing is
-# skipped if that would leave nothing, or leave something starting with a small letter or a
-# sign ("Nekroz of Brionac", "Sky Striker Ace = Zero" stay whole).
+# skipped if that would leave nothing, something starting with a small letter or a sign
+# ("Nekroz of Brionac", "Sky Striker Ace = Zero" stay whole), or only a level or a code: words
+# with a digit or of up to three capitals ("Allure Queen LV7", "Batteryman AA", "Deskbot 001",
+# "Myutant GB-88", "Geargiano Mk-II" stay whole).
 #
 # Edit this file freely: WindBot reads it as each duel starts. Case doesn't matter. Without
 # this file, no archetype is skipped.
@@ -17,7 +19,8 @@
 #   "+" then words, "|", then more words: the first part is skipped only when the name goes on
 #       with the second ("+Shiranui|Spectralsword": "Shiranui Spectralsword Shade" says
 #       "Spectralsword Shade").
-#   "-" then text: taken out wherever it is in the name.
+#   "-" then text: taken out wherever it is in the name, and then the name isn't shortened any
+#       other way ("Stardust Dragon/Assault Mode" says "Stardust Dragon").
 #   "#": a comment.
 
 # Archetypes kept
@@ -112,6 +115,7 @@ Numeron
 Orcust
 Parshath
 Psy-Frame
+PSY-Framegear
 Psychic
 Purrely
 Qli
@@ -170,6 +174,9 @@ Zubababa
 +Shirainui|Spectralsword
 +Shiranui|Spectralsword
 +Six Samurai
++The Six Samurai
++Legendary Six Samurai
++Secret Six Samurai
 +The Weather Painter
 +DZW
 +SZW

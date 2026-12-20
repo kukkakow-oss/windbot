@@ -57,20 +57,39 @@ namespace WindBot.Game.AI
             }
         }
 
+        /// <summary>
+        /// The name without shortnames.txt's texts taken out anywhere ("/Assault Mode"); false if
+        /// it has none. When it has one, that's the only shortening (see Dialogs.ShortName).
+        /// </summary>
+        public bool TakeOut(string name, out string shortened)
+        {
+            shortened = name;
+            bool found = false;
+            foreach (string text in _takenOut)
+            {
+                if (text.Length == 0)
+                    continue;
+                int at;
+                while ((at = shortened.IndexOf(text, StringComparison.OrdinalIgnoreCase)) >= 0)
+                {
+                    shortened = (shortened.Substring(0, at) + shortened.Substring(at + text.Length)).Trim();
+                    found = true;
+                }
+            }
+            if (!found || shortened.Length == 0)
+            {
+                shortened = name;
+                return false;
+            }
+            return true;
+        }
+
         /// <summary>The name without the archetype it starts with (see the class).</summary>
         public string Skip(string name)
         {
             if (!_loaded || string.IsNullOrEmpty(name))
                 return name;
             long setcodes = SetcodesOf(name);
-            foreach (string text in _takenOut)
-            {
-                if (text.Length == 0)
-                    continue;
-                int at;
-                while ((at = name.IndexOf(text, StringComparison.OrdinalIgnoreCase)) >= 0)
-                    name = (name.Substring(0, at) + name.Substring(at + text.Length)).Trim();
-            }
 
             // beginnings always skipped (the one that leaves least)
             string best = null;
@@ -120,7 +139,8 @@ namespace WindBot.Game.AI
 
         // What's left of the name after start, the spaces after it and a "- " (null if the name
         // doesn't start with it, or nothing would be left, or what's left would start with a
-        // small letter or a sign: "Nekroz of ...", "Sky Striker Ace = Zero").
+        // small letter or a sign: "Nekroz of ...", "Sky Striker Ace = Zero", or would be only a
+        // level or a code: "Allure Queen LV7", "Batteryman AA", "Geargiano Mk-II").
         private static string RestAfter(string name, string start)
         {
             if (name.Length <= start.Length || !StartsWithWords(name, start))
@@ -139,7 +159,62 @@ namespace WindBot.Game.AI
             char first = name[i];
             if (char.IsLower(first) || !char.IsLetterOrDigit(first) && first != '"' && first != '\u201C')
                 return null;
-            return name.Substring(i).TrimEnd();
+            string rest = name.Substring(i).TrimEnd();
+            return IsCode(rest) ? null : rest;
+        }
+
+        // Only a level or a code: every word has a digit ("LV7", "001", "GB-88") or is up to three
+        // capitals ("C", "AAA", "DJJ"), or is such parts and bits of up to two letters joined by
+        // "-" ("Mk-II").
+        private static bool IsCode(string text)
+        {
+            string[] words = text.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length == 0)
+                return false;
+            foreach (string word in words)
+            {
+                if (IsCodeWord(word))
+                    continue;
+                string[] parts = word.Split('-');
+                if (parts.Length < 2)
+                    return false;
+                bool hasCode = false;
+                foreach (string part in parts)
+                {
+                    if (IsCodeWord(part))
+                    {
+                        hasCode = true;
+                        continue;
+                    }
+                    int letters = 0;
+                    foreach (char c in part)
+                        if (char.IsLetter(c))
+                            ++letters;
+                    if (part.Length == 0 || letters > 2)
+                        return false;
+                }
+                if (!hasCode)
+                    return false;
+            }
+            return true;
+        }
+
+        private static bool IsCodeWord(string word)
+        {
+            int letters = 0;
+            bool small = false;
+            foreach (char c in word)
+            {
+                if (char.IsDigit(c))
+                    return true;
+                if (char.IsLetter(c))
+                {
+                    ++letters;
+                    if (!char.IsUpper(c))
+                        small = true;
+                }
+            }
+            return !small && letters > 0 && letters <= 3;
         }
 
         // Like the game's own check: a card in a sub-archetype (Elemental HERO) counts for the
