@@ -6,9 +6,8 @@
 # after it: "Ancient Gear Reactor Dragon" says "Reactor Dragon", "Blackwing - Gale the
 # Whirlwind" says "Gale" (then the usual rules: up to a comma, or up to "the"). Nothing is
 # skipped if that would leave nothing, something starting with a small letter or a sign
-# ("Nekroz of Brionac", "Sky Striker Ace = Zero" stay whole), or only a level or a code: words
-# with a digit or of up to three capitals ("Allure Queen LV7", "Batteryman AA", "Deskbot 001",
-# "Myutant GB-88", "Geargiano Mk-II" stay whole).
+# ("Nekroz of Brionac", "Sky Striker Ace = Zero" stay whole), or something starting with "LV"
+# ("Allure Queen LV7", "Winged Kuriboh LV10" stay whole).
 #
 # Edit this file freely: WindBot reads it as each duel starts. Case doesn't matter. Without
 # this file, no archetype is skipped.
@@ -78,6 +77,7 @@ Gate Guardian
 Gearfied
 Gearfried
 Geargia
+Geargiano
 Gem-
 Ghoti
 Glacial Beast

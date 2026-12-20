@@ -139,8 +139,8 @@ namespace WindBot.Game.AI
 
         // What's left of the name after start, the spaces after it and a "- " (null if the name
         // doesn't start with it, or nothing would be left, or what's left would start with a
-        // small letter or a sign: "Nekroz of ...", "Sky Striker Ace = Zero", or would be only a
-        // level or a code: "Allure Queen LV7", "Batteryman AA", "Geargiano Mk-II").
+        // small letter or a sign: "Nekroz of ...", "Sky Striker Ace = Zero", or would start with
+        // "LV": "Allure Queen LV7").
         private static string RestAfter(string name, string start)
         {
             if (name.Length <= start.Length || !StartsWithWords(name, start))
@@ -160,61 +160,7 @@ namespace WindBot.Game.AI
             if (char.IsLower(first) || !char.IsLetterOrDigit(first) && first != '"' && first != '\u201C')
                 return null;
             string rest = name.Substring(i).TrimEnd();
-            return IsCode(rest) ? null : rest;
-        }
-
-        // Only a level or a code: every word has a digit ("LV7", "001", "GB-88") or is up to three
-        // capitals ("C", "AAA", "DJJ"), or is such parts and bits of up to two letters joined by
-        // "-" ("Mk-II").
-        private static bool IsCode(string text)
-        {
-            string[] words = text.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
-            if (words.Length == 0)
-                return false;
-            foreach (string word in words)
-            {
-                if (IsCodeWord(word))
-                    continue;
-                string[] parts = word.Split('-');
-                if (parts.Length < 2)
-                    return false;
-                bool hasCode = false;
-                foreach (string part in parts)
-                {
-                    if (IsCodeWord(part))
-                    {
-                        hasCode = true;
-                        continue;
-                    }
-                    int letters = 0;
-                    foreach (char c in part)
-                        if (char.IsLetter(c))
-                            ++letters;
-                    if (part.Length == 0 || letters > 2)
-                        return false;
-                }
-                if (!hasCode)
-                    return false;
-            }
-            return true;
-        }
-
-        private static bool IsCodeWord(string word)
-        {
-            int letters = 0;
-            bool small = false;
-            foreach (char c in word)
-            {
-                if (char.IsDigit(c))
-                    return true;
-                if (char.IsLetter(c))
-                {
-                    ++letters;
-                    if (!char.IsUpper(c))
-                        small = true;
-                }
-            }
-            return !small && letters > 0 && letters <= 3;
+            return rest.StartsWith("LV", StringComparison.Ordinal) ? null : rest;
         }
 
         // Like the game's own check: a card in a sub-archetype (Elemental HERO) counts for the
