@@ -399,10 +399,13 @@ namespace WindBot.Game
         /// <summary>
         /// Four players and three-a-side: whom a direct attack goes to (the side, or -1): an
         /// opponent who can be attacked directly if there is one (no monsters; three-a-side, none
-        /// in their three Monster Zones), and of those the one with the fewest LP.
+        /// in their three Monster Zones), and of those the one with the fewest LP. Speed Square:
+        /// a Main Monster Zone monster's is the player it faces (faced, 1-3; see GameAI.FacedSide).
         /// </summary>
-        public int DirectAttackTarget()
+        public int DirectAttackTarget(int faced = -1)
         {
+            if (faced > 0 && faced < SeatCount)
+                return faced;
             int best = -1;
             bool bestOpen = false;
             for (int side = 1; side < SeatCount; ++side)

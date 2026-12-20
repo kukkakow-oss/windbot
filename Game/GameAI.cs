@@ -2113,14 +2113,19 @@ namespace WindBot.Game
         }
 
         /// <summary>
-        /// Bot Theater, four players and three-a-side (not Speed Square): a direct attack that would
-        /// knock its target out (ATK at least their LP) is made by our weakest monster that still
-        /// would and may attack directly now, keeping the stronger ones for other attacks.
+        /// Bot Theater, four players and three-a-side: a direct attack that would knock its target
+        /// out (ATK at least their LP) is made by our weakest monster that still would and may
+        /// attack directly now, keeping the stronger ones for other attacks. Speed Square instead:
+        /// an Extra Monster Zone monster's direct attack (it may attack anyone) is made by a Main
+        /// Monster Zone monster facing the same player if that one can knock them out, keeping
+        /// the Extra Monster Zone monster for the others.
         /// </summary>
         private ClientCard WeakestFinisher(ClientCard attacker)
         {
-            if (attacker == null || !Duel.IsFourPlayer || SpeedSquare || Duel.BattlePhase == null)
+            if (attacker == null || !Duel.IsFourPlayer || Duel.BattlePhase == null)
                 return attacker;
+            if (SpeedSquare)
+                return MainZoneFinisher(attacker);
             int side = Duel.DirectAttackTarget();
             if (side <= 0)
                 return attacker;
@@ -2138,6 +2143,32 @@ namespace WindBot.Game
                 Logger.DebugWriteLine("Direct attack: " + weakest.Name + " (" + weakest.Attack + ") instead of " + attacker.Name
                     + " (" + attacker.Attack + ") is enough for " + lp + " LP.");
             return weakest;
+        }
+
+        // Speed Square: see WeakestFinisher.
+        private ClientCard MainZoneFinisher(ClientCard attacker)
+        {
+            if (attacker.Location != CardLocation.MonsterZone || FacedSide(attacker) >= 0)
+                return attacker;    // (not an Extra Monster Zone monster)
+            int side = Duel.DirectAttackTarget();
+            if (side <= 0)
+                return attacker;
+            int lp = Duel.Sides[side].LifePoints;
+            if (lp <= 0)
+                return attacker;
+            ClientCard finisher = null;
+            foreach (ClientCard card in Duel.BattlePhase.AttackableCards)
+            {
+                if (card != null && card != attacker && card.CanDirectAttack && FacedSide(card) == side && card.Attack >= lp
+                        && !_attackersWithInvalidPreselectedTarget.Contains(card)
+                        && (finisher == null || card.Attack < finisher.Attack))
+                    finisher = card;
+            }
+            if (finisher == null)
+                return attacker;
+            Logger.DebugWriteLine("Speed Square direct attack: " + finisher.Name + " (Main Monster Zone, " + finisher.Attack
+                + ") instead of " + attacker.Name + " (Extra Monster Zone) is enough for " + lp + " LP.");
+            return finisher;
         }
 
         public BattlePhaseAction ToEndPhase()

@@ -1222,7 +1222,7 @@ namespace WindBot.Game
             }
             else
             {
-                _plannedDirectSide = _duel.DirectAttackTarget();
+                _plannedDirectSide = _duel.DirectAttackTarget(_ai.FacedSide(attacker));
                 _ai.SayChosenAttack(attacker.Name, null, SideName(_plannedDirectSide), true);
             }
         }
