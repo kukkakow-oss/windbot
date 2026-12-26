@@ -34,8 +34,10 @@ namespace WindBot.Game.AI.Decks
     //    weakest attacker that wins each fight); in Main Phase 1 monsters with a part
     //    in that plan go to Attack Position, and others only when their ATK beats both
     //    their own DEF and every opposing monster left standing
-    //  - a monster whose DEF beats the ATK of every opposing monster that could attack it
-    //    defends, unless that turn's attacks destroy every one whose ATK beats its ATK
+    //  - a monster that would survive the opponent's next turn in Defense Position but not in
+    //    Attack Position (the strongest opposing monster that could attack it and is left
+    //    standing after our attacks has ATK at most its DEF, at least its ATK) defends instead
+    //    of attacking, unless our attacks would win the duel
     //  - FLIP monsters are only flipped when their effect has a use and a valid target
     //  - no effects that cost more LP than we have
     [Deck("Smart", "AI_Test", "Test")]
@@ -1591,10 +1593,12 @@ namespace WindBot.Game.AI.Decks
         // Attack Position (true) or defending (false), for a monster being summoned, Set or
         // repositioned ("self" is the monster itself when it's already on the field; newCardId
         // the card about to be summoned otherwise):
-        //  - it defends if its DEF is higher than the ATK of every opposing monster that could
-        //    attack it (in five-a-side, only the one straight across), unless this turn's
-        //    attacks destroy every one of those whose ATK is higher than its ATK, or win the
-        //    duel (see DefendsSafely)
+        //  - it defends if it would survive the opponent's next turn in Defense Position but not
+        //    in Attack Position: the strongest opposing monster that could attack it (in
+        //    five-a-side, only the one straight across; in Speed Square, one whose zone faces
+        //    us) and that this turn's attacks without it leave standing has ATK at most its
+        //    DEF and at least its ATK; unless this turn's attacks win the duel (see
+        //    DefendsSafely)
         //  - otherwise, in Main Phase 1 with a Battle Phase ahead: attack if the monster has a
         //    part in this turn's battle plan (see "Battle plan" below)
         //  - otherwise, attack if its ATK is higher than its DEF and higher than the ATK of
@@ -1602,15 +1606,16 @@ namespace WindBot.Game.AI.Decks
         //    after our attacks (all of them, when we don't get to attack this turn)
         private bool SummonToAttack(int atk, int def, ClientCard self = null, int newCardId = 0)
         {
-            BattlePlan plan = null;
+            BattlePlan plan = null, planWithout = null;
             bool inPlan = false;
             if (CanAttackThisTurn(self))
             {
                 Fighter extra = self == null ? NewFighter(null, atk, newCardId) : null;
                 plan = MainPhasePlan(extra);
                 inPlan = plan.Attacks.Keys.Any(f => self != null ? f.Card == self : f == extra);
+                planWithout = inPlan ? MainPhasePlan(null, self) : plan;   // (this turn's attacks if it defends)
             }
-            if (DefendsSafely(atk, def, self, plan))
+            if (DefendsSafely(atk, def, self, plan, planWithout))
                 return false;
             if (inPlan)
                 return true;
@@ -1630,18 +1635,49 @@ namespace WindBot.Game.AI.Decks
                 .ToList();
         }
 
-        // Whether a monster (ATK atk, DEF def) should defend because Defense Position keeps it
-        // safe: its DEF is higher than the ATK of every opposing monster that could attack it,
-        // and one of those whose ATK is higher than its ATK is still there after this turn's
-        // attacks (plan; null if we don't attack this turn). Not when those attacks win the duel.
-        private bool DefendsSafely(int atk, int def, ClientCard self, BattlePlan plan)
+        // Whether a monster (ATK atk, DEF def) should defend because only Defense Position keeps
+        // it safe through the opponent's next turn (as their field is now): of the opposing
+        // monsters that could attack it and that this turn's attacks without it leave standing
+        // (planWithout; null if we don't attack this turn), the strongest has ATK at most its
+        // DEF (it survives an attack in Defense Position; a tie destroys neither) and at least
+        // its ATK (in Attack Position it would be destroyed, or trade). Not when this turn's
+        // attacks with it win the duel (plan).
+        private bool DefendsSafely(int atk, int def, ClientCard self, BattlePlan plan, BattlePlan planWithout)
         {
-            if (plan != null && plan.Lethal)
+            if (WinsDuel(plan))
                 return false;
-            List<KeyValuePair<ClientCard, int>> attackers = KnownAttackersOf(self);
-            if (attackers.Count == 0 || attackers.Any(a => a.Value >= def))
+            List<int> survivors = KnownAttackersOf(self)
+                .Where(a => planWithout == null || !planWithout.Destroyed.Contains(a.Key))
+                .Select(a => a.Value)
+                .ToList();
+            if (survivors.Count == 0)
                 return false;
-            return attackers.Any(a => a.Value > atk && (plan == null || !plan.Destroyed.Contains(a.Key)));
+            int strongest = survivors.Max();
+            return strongest <= def && strongest >= atk;
+        }
+
+        // Whether this turn's attacks (plan) win the duel: they bring the opponent's LP to 0. With
+        // four players that's the opponent with the fewest LP (the AI sees their lowest LP), so
+        // only when they're the last opponent left, or in three-a-side the other team's centre
+        // player (their team is out with them).
+        private bool WinsDuel(BattlePlan plan)
+        {
+            if (plan == null || !plan.Lethal)
+                return false;
+            if (!Duel.IsFourPlayer)
+                return true;
+            int left = 0, lowest = -1;
+            for (int side = 1; side < Duel.SeatCount; ++side)
+            {
+                if (Duel.SideOut[side] || !Duel.IsOpponent(side) || Duel.Sides[side].Hand == null)
+                    continue;
+                ++left;
+                if (lowest < 0 || Duel.Sides[side].LifePoints < Duel.Sides[lowest].LifePoints)
+                    lowest = side;
+            }
+            if (left <= 1)
+                return true;
+            return Duel.IsThreeASide && lowest >= 0 && Duel.SeatOf(lowest) % 3 == 1;
         }
 
         // The highest ATK among the opposing monsters we know of that could attack this monster
@@ -2353,14 +2389,15 @@ namespace WindBot.Game.AI.Decks
 
         // Main Phase 1: the plan with every monster that could attack this turn: those in
         // Attack Position, those we could still switch (or Flip Summon) to Attack Position,
-        // those that attack from Defense Position, plus "extra", a monster about to be summoned.
-        private BattlePlan MainPhasePlan(Fighter extra)
+        // those that attack from Defense Position, plus "extra", a monster about to be summoned;
+        // leaving out "leaveOut" (one that would defend instead).
+        private BattlePlan MainPhasePlan(Fighter extra, ClientCard leaveOut = null)
         {
             List<Fighter> fighters = new List<Fighter>();
             IList<ClientCard> switchable = Duel.MainPhase != null ? Duel.MainPhase.ReposableCards : null;
             foreach (ClientCard m in Bot.GetMonsters())
             {
-                if (m.Attacked || !AI.InOwnSection(m))
+                if (m.Attacked || !AI.InOwnSection(m) || m == leaveOut)
                     continue;
                 BattleTraits traits = TraitsOf(m.Id);
                 bool inAttack = m.IsFaceup() && m.IsAttack();
